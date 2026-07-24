@@ -1,14 +1,15 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=4';
+import { firebaseConfig } from './firebase-config.js?v=5';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 // ---------- constantes ----------
-const ANIMALS = ['🦊','🐼','🐸','🦁','🐙','🦄','🐢','🐧','🦜','🐬','🐨','🐝','🐯','🦉','🐹','🦋'];
+// 24 animales para equipos grandes (cada uno solo puede usarlo UNA persona)
+const ANIMALS = ['🦊','🐼','🐸','🦁','🐙','🦄','🐢','🐧','🦜','🐬','🐨','🐝','🐯','🦉','🐹','🦋','🐺','🦝','🐰','🦥','🐳','🦩','🐞','🐴'];
 const REACTIONS = ['👍','❤️','👏','💡','🔥'];
 const SHUFFLE_MS = 1300;
 const PHASE_LABEL = {
@@ -18,14 +19,16 @@ const PHASE_LABEL = {
   extra_r1: '💬 Comentarios extras', reveal_r1x: '✨ Cartas nuevas',
   write_r2: '✍️ Ronda 2 — escribiendo', reveal_r2: '🃏 Ronda 2 — descubriendo',
   extra_r2: '💬 Comentarios extras', reveal_r2x: '✨ Cartas nuevas',
-  finished: '🎆 ¡Retro terminada!',
+  dotvote: '🎯 Votación final', finished: '🎆 ¡Retro terminada!',
 };
 const SEG_OF_PHASE = {
   write_r0: 'r0', reveal_r0: 'r0',
   write_r1: 'r1', reveal_r1: 'r1', extra_r1: 'r1x', reveal_r1x: 'r1x',
   write_r2: 'r2', reveal_r2: 'r2', extra_r2: 'r2x', reveal_r2x: 'r2x',
+  dotvote: 'dv',
 };
-const WRITE_PHASE_OF_SEG = { r0: 'write_r0', r1: 'write_r1', r2: 'write_r2', r1x: 'extra_r1', r2x: 'extra_r2' };
+const WRITE_PHASE_OF_SEG = { r0: 'write_r0', r1: 'write_r1', r2: 'write_r2', r1x: 'extra_r1', r2x: 'extra_r2', dv: 'dotvote' };
+const DOT_POINTS = 3;
 const SEG_TITLES = {
   r0: 'Ronda de prueba · ¿Cómo estás hoy?',
   r1: 'Ronda 1 · ¿Qué hicimos bien?', r1x: 'Extras de la ronda 1',
@@ -80,6 +83,56 @@ function tone(freq, delay = 0, dur = .2, type = 'sine', vol = .18) {
 }
 function xylophone() { [523, 659, 784, 1047, 784, 1319].forEach((f, i) => tone(f, i * .09, .3, 'triangle', .22)); }
 function alarmSound() { [0, .35, .7].forEach(d => { tone(880, d, .16, 'square', .14); tone(660, d + .17, .16, 'square', .14); }); }
+function flipSound() { tone(660, 0, .12, 'triangle', .15); tone(988, .1, .2, 'triangle', .15); }
+function fanfare() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .13, .35, 'triangle', .2)); [523, 659, 784, 1047].forEach(f => tone(f, .62, .8, 'triangle', .12)); }
+
+// ---------- efectos: lluvia de emojis + confeti ----------
+let prevFxSig = null;
+function checkFloats() {
+  if (!S || summaryMode) { prevFxSig = null; return; }
+  const cur = { r: S.reactions || {}, m: S.metoo || {} };
+  if (prevFxSig) {
+    const floats = [];
+    for (const [cid, rx] of Object.entries(cur.r)) {
+      for (const [e, n] of Object.entries(rx)) {
+        const old = (prevFxSig.r[cid] || {})[e] || 0;
+        for (let i = old; i < n && floats.length < 6; i++) floats.push(e);
+      }
+    }
+    for (const [cid, n] of Object.entries(cur.m)) {
+      const old = prevFxSig.m[cid] || 0;
+      for (let i = old; i < n && floats.length < 6; i++) floats.push('🙋');
+    }
+    floats.forEach((e, i) => setTimeout(() => spawnFloat(e), i * 140));
+  }
+  prevFxSig = JSON.parse(JSON.stringify(cur));
+}
+function spawnFloat(e) {
+  const d = document.createElement('div');
+  d.className = 'float-emoji';
+  d.textContent = e === '🙋' ? '🙋' : e;
+  d.style.left = (12 + Math.random() * 76) + 'vw';
+  d.style.setProperty('--drift', (Math.random() * 80 - 40) + 'px');
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 3000);
+}
+const CONFETTI_COLORS = ['#4055c4', '#ec4899', '#f59e0b', '#16a37f', '#8b5cf6', '#293C8E'];
+function confettiBurst(anchor) {
+  const r = anchor ? anchor.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight / 3, width: 0, height: 0 };
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  for (let i = 0; i < 22; i++) {
+    const d = document.createElement('div');
+    d.className = 'confetti';
+    d.style.left = cx + 'px'; d.style.top = cy + 'px';
+    d.style.background = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+    d.style.setProperty('--cx', (Math.random() * 320 - 160) + 'px');
+    d.style.setProperty('--cy', (120 + Math.random() * 220) + 'px');
+    d.style.setProperty('--cr', (Math.random() * 640 - 320) + 'deg');
+    d.style.animationDelay = (Math.random() * .15) + 's';
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 2000);
+  }
+}
 
 function saveLocal() { localStorage.setItem('retro_' + gid, JSON.stringify(me)); }
 function loadLocal(g) { try { return JSON.parse(localStorage.getItem('retro_' + g)) || {}; } catch { return {}; } }
@@ -100,8 +153,10 @@ function cardScore(cid) {
   const rx = (S.reactions || {})[cid] || {};
   const nr = Object.values(rx).reduce((a, b) => a + (b || 0), 0);
   const nc = Object.keys((S.comments || {})[cid] || {}).length;
-  return nr + nc;
+  return nr + nc + metooCount(cid);
 }
+const metooCount = cid => (S.metoo || {})[cid] || 0;
+const dotPoints = cid => (S.dotvotes || {})[cid] || 0;
 // evita machacar un contenedor mientras se escribe dentro
 function typingInside(el) {
   const a = document.activeElement;
@@ -192,6 +247,7 @@ function render() {
     fxCheck(phase);
   }
   if (dynamicUpdate) dynamicUpdate();
+  checkFloats();
   tickTimerSetup();
 }
 
@@ -312,9 +368,12 @@ function renderJoin() {
         <label class="field mt">Tu nombre <span class="req-hint">*</span>
           <input type="text" id="pname" maxlength="24" placeholder="Como quieres que te vean en la mesa">
         </label>
-        <label class="field mt">Elige tu animalito <span class="req-hint">*</span></label>
+        <label class="field mt">Elige tu animalito <span class="req-hint">* (los apagados ya tienen dueño)</span></label>
         <div class="animal-grid">
-          ${ANIMALS.map(a => `<button class="animal-btn" data-a="${a}">${a}</button>`).join('')}
+          ${(() => {
+            const takenAnimals = new Set(playerList().map(p => p.animal));
+            return ANIMALS.map(a => `<button class="animal-btn ${takenAnimals.has(a) ? 'taken' : ''}" data-a="${a}" ${takenAnimals.has(a) ? 'disabled' : ''}>${a}</button>`).join('');
+          })()}
         </div>
         <div class="row center mt"><button class="btn big" id="join">🎉 ¡Entrar a la mesa!</button></div>
       </div>
@@ -340,8 +399,9 @@ function renderJoin() {
     if (!name) return toast('Escribe tu nombre');
     if (!chosenAnimal) return toast('¡Elige un animalito! 🐾');
     const snap = await get(gref('players'));
-    const taken = Object.values(snap.val() || {}).some(p => p.inviteId === chosenInvite);
-    if (taken) { toast('Vaya, alguien acaba de coger ese email 😅'); currentViewKey = ''; render(); return; }
+    const others = Object.values(snap.val() || {});
+    if (others.some(p => p.inviteId === chosenInvite)) { toast('Vaya, alguien acaba de coger ese email 😅'); currentViewKey = ''; render(); return; }
+    if (others.some(p => p.animal === chosenAnimal)) { toast('¡Ups! Alguien acaba de elegir ese animalito, escoge otro 🐾'); currentViewKey = ''; render(); return; }
     const pref = push(gref('players'));
     await set(pref, { inviteId: chosenInvite, name, animal: chosenAnimal, online: true, joinedAt: Date.now() });
     me.pid = pref.key; saveLocal();
@@ -357,6 +417,7 @@ function renderPhase(phase, seg, iDone) {
   if (phase === 'lobby') return renderTable({ mode: 'lobby' });
   if (phase.startsWith('reveal_')) return renderReveal(seg);
   if (phase === 'finished') return renderFinished();
+  if (phase === 'dotvote') return (iAmPresenter() || iDone) ? renderDotWait() : renderDotVote();
   // el admin presenta: nunca escribe, siempre ve la mesa
   if (iAmPresenter()) {
     return renderTable({ mode: phase.startsWith('extra_') ? 'extra-wait' : 'waiting', seg });
@@ -410,13 +471,14 @@ function bindAdminControls(root = app) {
     update(gref(), {
       ['cards/' + seg]: null, ['done/' + seg]: null, ['reveal/' + seg]: null,
       'meta/phase': WRITE_PHASE_OF_SEG[seg], timer: null,
+      ...(seg === 'dv' ? { dotvotes: null, ['cards/dv']: null } : {}),
     });
     toast('Ronda reiniciada ↺');
   };
   const rg = root.querySelector('#reset-game');
   if (rg) rg.onclick = () => {
     if (!confirm('¿Reiniciar el juego ENTERO? Se borran todas las cartas, votos y comentarios (los jugadores se mantienen).')) return;
-    update(gref(), { cards: null, done: null, reveal: null, reactions: null, comments: null, timer: null, 'meta/phase': 'lobby' });
+    update(gref(), { cards: null, done: null, reveal: null, reactions: null, comments: null, metoo: null, dotvotes: null, timer: null, 'meta/phase': 'lobby' });
     toast('Juego reiniciado 🗑️');
   };
 }
@@ -728,7 +790,7 @@ function extraNextHTML(segx) {
   const n = cardsOf(segx).length;
   if (n) return `<p class="muted mt">✨ ¡Hay ${n} carta${n > 1 ? 's' : ''} nueva${n > 1 ? 's' : ''}!</p>
     <div class="row center mt"><button class="btn big green" id="reveal-extras">🔀 Descubrir carta${n > 1 ? 's' : ''} nueva${n > 1 ? 's' : ''}</button></div>`;
-  const nextLabel = segx === 'r1x' ? '▶️ Empezar ronda 2' : '🎆 Terminar la retro';
+  const nextLabel = segx === 'r1x' ? '▶️ Empezar ronda 2' : '🎯 ¡Votación final!';
   return `<p class="muted mt">Nadie añadió nada más.</p>
     <div class="row center mt"><button class="btn big" id="next-phase">${nextLabel}</button></div>`;
 }
@@ -736,7 +798,85 @@ function bindExtraNext(segx) {
   const r = $('#reveal-extras');
   if (r) r.onclick = () => startReveal(segx);
   const n = $('#next-phase');
-  if (n) n.onclick = () => setPhase(segx === 'r1x' ? 'write_r2' : 'finished');
+  if (n) n.onclick = () => setPhase(segx === 'r1x' ? 'write_r2' : 'dotvote');
+}
+
+// ---------- VOTACIÓN FINAL (dot-voting: 3 puntos por persona) ----------
+function renderDotVote() {
+  const cards = cardsOf('r2');
+  if (!cards.length) { if (isAdmin()) setPhase('finished'); return; }
+  app.innerHTML = `
+  <div class="screen">
+    ${topbarHTML()}
+    <div class="panel" style="max-width:640px">
+      <h2 class="q-title">🎯 Votación final</h2>
+      <p class="q-sub">Reparte tus <b>${DOT_POINTS} puntos</b> entre las mejoras más importantes para ti (puedes acumularlos en una). Anónimo, como todo.</p>
+      <div id="dv-list">
+        ${cards.map(c => `
+        <div class="dv-item" data-cid="${c.cid}">
+          <div class="dv-txt">${fmt(c.mejora)}</div>
+          <div class="dv-ctl">
+            <button class="icon-btn dv-minus">−</button>
+            <span class="dv-n">0</span>
+            <button class="icon-btn dv-plus">＋</button>
+          </div>
+        </div>`).join('')}
+      </div>
+      <p class="q-sub mt">Te quedan <b id="dv-left" style="font-size:20px">${DOT_POINTS}</b> puntos</p>
+      <div class="row center mt"><button class="btn big" id="dv-send" disabled>🎯 Enviar mis puntos</button></div>
+    </div>
+  </div>`;
+  const votes = {};
+  const used = () => Object.values(votes).reduce((a, b) => a + b, 0);
+  const refresh = () => {
+    $('#dv-left').textContent = DOT_POINTS - used();
+    $('#dv-send').disabled = used() !== DOT_POINTS;
+    app.querySelectorAll('.dv-item').forEach(it => {
+      it.querySelector('.dv-n').textContent = votes[it.dataset.cid] || 0;
+      it.classList.toggle('voted', (votes[it.dataset.cid] || 0) > 0);
+    });
+  };
+  app.querySelectorAll('.dv-item').forEach(it => {
+    const cid = it.dataset.cid;
+    it.querySelector('.dv-plus').onclick = () => { if (used() < DOT_POINTS) { votes[cid] = (votes[cid] || 0) + 1; refresh(); } };
+    it.querySelector('.dv-minus').onclick = () => { if (votes[cid]) { votes[cid]--; refresh(); } };
+  });
+  $('#dv-send').onclick = async () => {
+    if (used() !== DOT_POINTS) return;
+    for (const [cid, n] of Object.entries(votes)) {
+      if (n > 0) await runTransaction(gref('dotvotes/' + cid), v => (v || 0) + n);
+    }
+    await set(gref(`done/dv/${me.pid}`), true);
+    toast('¡Puntos enviados! 🎯');
+  };
+  dynamicUpdate = () => {};
+}
+
+function renderDotWait() {
+  app.innerHTML = `
+  <div class="screen">
+    ${topbarHTML()}
+    <div class="panel" style="max-width:560px;text-align:center">
+      <h2 class="q-title">🎯 Votación final</h2>
+      <p class="q-sub" id="dv-progress"></p>
+      <p class="muted mt">Los resultados se descubren con los fuegos artificiales 🎆</p>
+      <div id="dv-admin" class="row center mt"></div>
+    </div>
+    ${adminControlsHTML({ withTimer: true })}
+  </div>`;
+  bindAdminControls();
+  dynamicUpdate = () => {
+    const ps = participants();
+    const nDone = ps.filter(p => doneOf('dv')[p.pid]).length;
+    $('#dv-progress').textContent = `${nDone} de ${ps.length} han repartido sus puntos…`;
+    const da = $('#dv-admin');
+    if (isAdmin()) {
+      da.innerHTML = allDone('dv')
+        ? `<button class="btn big green" id="end-game">🎆 Terminar la retro</button>`
+        : `<span class="muted">Esperando al equipo…</span>`;
+      const eg = $('#end-game'); if (eg) eg.onclick = () => setPhase('finished');
+    }
+  };
 }
 
 // ---------- REVELADO ----------
@@ -754,14 +894,14 @@ function nextPhaseAfterReveal(seg) {
     : seg === 'r1' ? 'extra_r1'
     : seg === 'r1x' ? 'write_r2'
     : seg === 'r2' ? 'extra_r2'
-    : 'finished';
+    : 'dotvote';
 }
 function nextPhaseLabel(seg) {
   return seg === 'r0' ? '▶️ ¡Empezar ronda 1!'
     : seg === 'r1' ? '💬 ¡¡Ronda de comentarios extras!!'
     : seg === 'r1x' ? '▶️ Empezar ronda 2'
     : seg === 'r2' ? '💬 ¡¡Ronda de comentarios extras!!'
-    : '🎆 Terminar la retro';
+    : '🎯 ¡Votación final!';
 }
 
 function renderReveal(seg) {
@@ -774,6 +914,7 @@ function renderReveal(seg) {
         <p class="muted" style="text-align:center;font-weight:800">Barajando cartas… 🔀</p>
       </div>
       <div class="flip-zone" id="flip-zone"></div>
+      <div id="reader-zone"></div>
       <div id="current-controls" class="current-controls"></div>
       <div id="reveal-actions" class="no-print"></div>
       <div class="rack" id="rack"></div>
@@ -808,6 +949,7 @@ function renderReveal(seg) {
       fz.innerHTML = `<div class="review-banner">🎉 ¡Ronda al completo! Repasad, votad y comentad las cartas 👇</div>`;
       fz.style.minHeight = '0';
       cc.innerHTML = '';
+      $('#reader-zone').innerHTML = '';
       lastShownI = null;
     } else if (!stillShuffling && currentCid) {
       if (lastShownI !== rv.i) {
@@ -816,8 +958,13 @@ function renderReveal(seg) {
           <div class="face back">🂠</div>
           <div class="face front">${bigCardInner(cards[currentCid], seg)}</div>
         </div>`;
-        setTimeout(() => { const b = $('#bigcard'); if (b) b.classList.add('flipped'); }, 350);
+        setTimeout(() => {
+          const b = $('#bigcard');
+          if (b) { b.classList.add('flipped'); flipSound(); confettiBurst(b); }
+        }, 350);
       }
+      // ruleta de lectura: quién lee esta carta en voz alta
+      renderReader(rv, seg);
       // votos y comentarios de la carta que está en el atril
       if (!typingInside(cc)) {
         cc.innerHTML = `<div class="rcard spotlight">${controlsHTML(currentCid)}</div>`;
@@ -826,6 +973,7 @@ function renderReveal(seg) {
     } else if (!stillShuffling && rv.i === -1) {
       fz.innerHTML = `<div class="big-card"><div class="face back" style="position:relative;backface-visibility:visible">🂠</div></div>`;
       cc.innerHTML = '';
+      $('#reader-zone').innerHTML = '';
       lastShownI = null;
     }
 
@@ -837,9 +985,16 @@ function renderReveal(seg) {
       else if (rv.i < order.length - 1) btn = `<button class="btn big" id="flip-next">👉 Siguiente carta (${rv.i + 1}/${order.length})</button>`;
       else if (!review) btn = `<button class="btn big" id="flip-next">✅ Finalizar ronda y ver todas las cartas</button>`;
       else btn = `<button class="btn big green" id="phase-next">${nextPhaseLabel(seg)}</button>`;
-      ra.innerHTML = `<div class="row center mt">${btn}</div>`;
+      const roulette = (currentCid && !review) ? `<button class="btn secondary" id="spin-reader">🎡 ¿Quién la lee?</button>` : '';
+      ra.innerHTML = `<div class="row center mt">${roulette}${btn}</div>`;
       const fn = $('#flip-next'); if (fn) fn.onclick = () => set(gref(`reveal/${seg}/i`), rv.i + 1);
       const pn = $('#phase-next'); if (pn) pn.onclick = () => setPhase(nextPhaseAfterReveal(seg));
+      const sr = $('#spin-reader'); if (sr) sr.onclick = () => {
+        const ps = participants();
+        if (!ps.length) return;
+        const pick = ps[Math.floor(Math.random() * ps.length)];
+        set(gref(`reveal/${seg}/reader`), { pid: pick.pid, at: Date.now(), i: rv.i });
+      };
     } else if (!isAdmin()) {
       ra.innerHTML = review
         ? `<p class="muted" style="text-align:center">Cuando terminéis de comentar, la administradora abre lo siguiente 🍿</p>`
@@ -849,6 +1004,53 @@ function renderReveal(seg) {
     // estantería: las ya pasadas (la actual vive arriba); en el repaso final, todas
     renderRack($('#rack'), [{ seg, upTo: review ? Infinity : rv.i - 1 }]);
   };
+}
+
+// ruleta: todos ven la misma animación y el mismo resultado (elegido por la admin)
+let readerAnimFor = 0;
+function renderReader(rv, seg) {
+  const rz = $('#reader-zone'); if (!rz) return;
+  const rd = rv.reader;
+  if (!rd || rd.i !== rv.i) { rz.innerHTML = ''; return; }
+  const p = (S.players || {})[rd.pid];
+  if (!p) { rz.innerHTML = ''; return; }
+  const spinning = Date.now() - rd.at < 1700;
+  if (spinning && readerAnimFor !== rd.at) {
+    readerAnimFor = rd.at;
+    rz.innerHTML = `<div class="reader-chip spin" id="reader-chip">🎡 <span id="reader-face">🦊</span> …</div>`;
+    const ps = participants();
+    const iv = setInterval(() => {
+      const face = $('#reader-face');
+      if (!face || Date.now() - rd.at >= 1700) {
+        clearInterval(iv);
+        if (dynamicUpdate) dynamicUpdate();
+        return;
+      }
+      face.textContent = ps[Math.floor(Math.random() * ps.length)].animal;
+      tone(700 + Math.random() * 300, 0, .05, 'square', .06);
+    }, 90);
+  } else if (!spinning) {
+    rz.innerHTML = `<div class="reader-chip">📖 La lee: ${esc(p.animal)} <b>${esc(p.name)}</b></div>`;
+  }
+}
+
+// podio con las mejoras más votadas (dot-voting)
+function podiumHTML() {
+  const dv = S.dotvotes || {};
+  const cards = (S.cards || {}).r2 || {};
+  const top = Object.entries(dv).filter(([cid]) => cards[cid]).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  if (!top.length) return '';
+  const medals = ['🥇', '🥈', '🥉'];
+  return `
+  <div class="panel podium mt">
+    <h3 style="color:var(--flesip);margin-bottom:10px">🏆 Prioridades votadas por el equipo</h3>
+    ${top.map(([cid, n], i) => `
+    <div class="podium-row">
+      <span class="medal">${medals[i]}</span>
+      <div class="freetext" style="flex:1">${fmt(cards[cid].mejora)}</div>
+      <span class="pts">${n} pts</span>
+    </div>`).join('')}
+  </div>`;
 }
 
 function bigCardInner(c, seg) {
@@ -869,9 +1071,12 @@ function controlsHTML(cid, { printable = false } = {}) {
   const rx = (S.reactions || {})[cid] || {};
   const cms = Object.values((S.comments || {})[cid] || {});
   const mine = new Set(JSON.parse(localStorage.getItem('rx_' + cid) || '[]'));
+  const mt = metooCount(cid);
+  const mtMine = localStorage.getItem('mt_' + cid) === '1';
   return `
     ${cms.length ? `<div class="comments">${cms.map(m => `<div class="comment">💬 ${esc(m.text)}</div>`).join('')}</div>` : ''}
     <div class="react-row">
+      <button class="react-btn metoo ${mtMine ? 'mine' : ''}" data-metoo="${cid}" title="A mí también me pasa">🙋 yo también${mt ? `<span class="cnt">${mt}</span>` : ''}</button>
       ${REACTIONS.map(e => `<button class="react-btn ${mine.has(e) ? 'mine' : ''}"
         data-cid="${cid}" data-e="${e}">${e}${rx[e] ? `<span class="cnt">${rx[e]}</span>` : ''}</button>`).join('')}
       ${printable ? '' : `<button class="react-btn bubble-btn" data-bubble="${cid}">💬</button>`}
@@ -890,6 +1095,13 @@ function bindCardControls(el) {
     adding ? mine.add(e) : mine.delete(e);
     localStorage.setItem(key, JSON.stringify([...mine]));
     runTransaction(gref(`reactions/${cid}/${e}`), v => Math.max(0, (v || 0) + (adding ? 1 : -1)));
+  });
+  el.querySelectorAll('[data-metoo]').forEach(b => b.onclick = () => {
+    const cid = b.dataset.metoo;
+    const key = 'mt_' + cid;
+    const adding = localStorage.getItem(key) !== '1';
+    localStorage.setItem(key, adding ? '1' : '0');
+    runTransaction(gref('metoo/' + cid), v => Math.max(0, (v || 0) + (adding ? 1 : -1)));
   });
   el.querySelectorAll('[data-bubble]').forEach(b => b.onclick = () => {
     const f = el.querySelector(`[data-cf="${b.dataset.bubble}"]`);
@@ -918,8 +1130,8 @@ function renderRack(el, specs, { printable = false } = {}) {
     const cards = (S.cards || {})[seg] || {};
     let shown = order.slice(0, (upTo === Infinity ? order.length : Math.max(0, upTo + 1))).filter(cid => cards[cid]);
     if (!shown.length) return '';
-    // más reacciones/comentarios primero (empate: orden de revelado)
-    shown = shown.map((cid, idx) => ({ cid, idx, score: cardScore(cid) }))
+    // puntos de la votación final primero, luego reacciones/comentarios (empate: orden de revelado)
+    shown = shown.map((cid, idx) => ({ cid, idx, score: dotPoints(cid) * 100 + cardScore(cid) }))
       .sort((a, b) => b.score - a.score || a.idx - b.idx)
       .map(x => x.cid);
     return `
@@ -931,7 +1143,9 @@ function renderRack(el, specs, { printable = false } = {}) {
         if (c.warm) body = `<div class="txt">🎲 <b>${esc(String(c.nota))}/10</b> — ${fmt(c.emocion)}</div>`;
         else if (c.mejora) body = `<div class="txt">${fmt(c.mejora)}</div><div class="prop"><b>💡 Propuesta</b>${fmt(c.propuesta)}</div>`;
         else body = `<div class="txt">${c.extra ? '✨ ' : ''}${fmt(c.text)}</div>`;
-        return `<div class="rcard ${c.mejora ? 'improve' : ''} ${c.extra ? 'extra' : ''}">${body}${controlsHTML(cid, { printable })}</div>`;
+        const pts = dotPoints(cid);
+        return `<div class="rcard ${c.mejora ? 'improve' : ''} ${c.extra ? 'extra' : ''}">
+          ${pts ? `<span class="pts-badge">🏆 ${pts}</span>` : ''}${body}${controlsHTML(cid, { printable })}</div>`;
       }).join('')}
     </div>`;
   }).join('');
@@ -961,6 +1175,7 @@ function renderFinished() {
       <div class="body">Cada persona está viendo ahora su mensaje secreto. Abajo tienes todas las cartas y el resumen para compartir.</div>
       <div class="seal">🎉</div>
     </div>` : ''}
+    ${podiumHTML()}
     <div class="row center mt no-print">
       <a class="btn secondary" href="#/g/${gid}/resumen">📄 Ver resumen completo</a>
       ${isAdmin() ? `<button class="btn" id="print-pdf">⬇️ Descargar PDF</button>` : ''}
@@ -993,6 +1208,7 @@ function renderSummary() {
       <a class="btn ghost" href="#/g/${gid}">← Volver al juego</a>
       <button class="btn" onclick="window.print()">⬇️ Descargar PDF</button>
     </div>
+    ${podiumHTML()}
     <div class="rack" id="sum-rack"></div>
   </div>`;
   dynamicUpdate = () => {
@@ -1004,7 +1220,7 @@ function renderSummary() {
 let fxRunning = false;
 function fxCheck(phase) {
   const cv = $('#fx-canvas');
-  if (phase === 'finished' && !summaryMode) { cv.classList.add('on'); if (!fxRunning) fireworks(cv); }
+  if (phase === 'finished' && !summaryMode) { cv.classList.add('on'); if (!fxRunning) { fanfare(); fireworks(cv); } }
   else { cv.classList.remove('on'); fxRunning = false; }
 }
 function fireworks(cv) {
