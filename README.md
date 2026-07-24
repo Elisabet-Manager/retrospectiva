@@ -1,13 +1,13 @@
-# 🃏 Retro Flesip — retrospectivas como juego de cartas
+# 🃏 ¡Retrosip! — retrospectivas como juego de cartas
 
 Web para hacer retrospectivas anónimas en equipo, estilo juego de cartas:
 cada persona escribe su respuesta, su carta cae boca abajo a un montón en el
-centro de la mesa, y la facilitadora las baraja y las va descubriendo una a una.
+centro de la mesa, y la administradora las baraja y las va descubriendo una a una.
 Nadie sabe nunca de quién es cada carta.
 
 ## Cómo funciona
 
-- **La facilitadora (admin)** crea la retro en la página principal: pone nombre,
+- **La administradora** crea la retro en la página principal: pone nombre,
   los emails del equipo y un mensaje final secreto para cada persona.
   Obtiene dos enlaces: el suyo de admin y el de jugadores para compartir.
 - **El equipo** entra con el enlace, elige su email, se pone nombre y animalito 🦊.
