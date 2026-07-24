@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=5';
+import { firebaseConfig } from './firebase-config.js?v=6';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -19,7 +19,7 @@ const PHASE_LABEL = {
   extra_r1: '💬 Comentarios extras', reveal_r1x: '✨ Cartas nuevas',
   write_r2: '✍️ Ronda 2 — escribiendo', reveal_r2: '🃏 Ronda 2 — descubriendo',
   extra_r2: '💬 Comentarios extras', reveal_r2x: '✨ Cartas nuevas',
-  dotvote: '🎯 Votación final', finished: '🎆 ¡Retro terminada!',
+  dotvote: '🎯 Votación final', results: '🏆 Resultados de la votación', finished: '🎆 ¡Retro terminada!',
 };
 const SEG_OF_PHASE = {
   write_r0: 'r0', reveal_r0: 'r0',
@@ -418,6 +418,7 @@ function renderPhase(phase, seg, iDone) {
   if (phase.startsWith('reveal_')) return renderReveal(seg);
   if (phase === 'finished') return renderFinished();
   if (phase === 'dotvote') return (iAmPresenter() || iDone) ? renderDotWait() : renderDotVote();
+  if (phase === 'results') return renderResults();
   // el admin presenta: nunca escribe, siempre ve la mesa
   if (iAmPresenter()) {
     return renderTable({ mode: phase.startsWith('extra_') ? 'extra-wait' : 'waiting', seg });
@@ -872,9 +873,37 @@ function renderDotWait() {
     const da = $('#dv-admin');
     if (isAdmin()) {
       da.innerHTML = allDone('dv')
-        ? `<button class="btn big green" id="end-game">🎆 Terminar la retro</button>`
+        ? `<button class="btn big green" id="show-results">🏆 Ver los resultados de la votación</button>`
         : `<span class="muted">Esperando al equipo…</span>`;
-      const eg = $('#end-game'); if (eg) eg.onclick = () => setPhase('finished');
+      const sr = $('#show-results'); if (sr) sr.onclick = () => setPhase('results');
+    }
+  };
+}
+
+// ---------- RESULTADOS DE LA VOTACIÓN (paso propio antes de terminar) ----------
+function renderResults() {
+  app.innerHTML = `
+  <div class="screen">
+    ${topbarHTML()}
+    <div style="text-align:center;margin:6px 0 6px">
+      <h1 class="title" style="font-size:32px">🏆 Resultados de la votación</h1>
+      <p class="subtitle">Las mejoras que el equipo ha votado como prioritarias</p>
+    </div>
+    ${podiumHTML()}
+    <div id="results-actions" class="no-print row center mt"></div>
+    <div class="rack mt" id="results-rack"></div>
+  </div>`;
+  fanfare();
+  confettiBurst($('.podium'));
+  dynamicUpdate = () => {
+    renderRack($('#results-rack'), [{ seg: 'r2', upTo: Infinity }]);
+    const ra = $('#results-actions');
+    if (!ra) return;
+    if (isAdmin()) {
+      ra.innerHTML = `<button class="btn big green" id="end-game">🎆 Terminar la retro</button>`;
+      $('#end-game').onclick = () => setPhase('finished');
+    } else {
+      ra.innerHTML = `<p class="muted">Cuando lo hayáis visto, la administradora termina la retro 🎆</p>`;
     }
   };
 }
@@ -985,16 +1014,19 @@ function renderReveal(seg) {
       else if (rv.i < order.length - 1) btn = `<button class="btn big" id="flip-next">👉 Siguiente carta (${rv.i + 1}/${order.length})</button>`;
       else if (!review) btn = `<button class="btn big" id="flip-next">✅ Finalizar ronda y ver todas las cartas</button>`;
       else btn = `<button class="btn big green" id="phase-next">${nextPhaseLabel(seg)}</button>`;
-      const roulette = (currentCid && !review) ? `<button class="btn secondary" id="spin-reader">🎡 ¿Quién la lee?</button>` : '';
-      ra.innerHTML = `<div class="row center mt">${roulette}${btn}</div>`;
-      const fn = $('#flip-next'); if (fn) fn.onclick = () => set(gref(`reveal/${seg}/i`), rv.i + 1);
-      const pn = $('#phase-next'); if (pn) pn.onclick = () => setPhase(nextPhaseAfterReveal(seg));
-      const sr = $('#spin-reader'); if (sr) sr.onclick = () => {
+      ra.innerHTML = `<div class="row center mt">${btn}</div>`;
+      // al voltear cada carta se sortea automáticamente quién la lee (misma ruleta para todos)
+      const fn = $('#flip-next'); if (fn) fn.onclick = () => {
+        const next = rv.i + 1;
+        const upd = { i: next };
         const ps = participants();
-        if (!ps.length) return;
-        const pick = ps[Math.floor(Math.random() * ps.length)];
-        set(gref(`reveal/${seg}/reader`), { pid: pick.pid, at: Date.now(), i: rv.i });
+        if (ps.length && next < order.length) {
+          const pick = ps[Math.floor(Math.random() * ps.length)];
+          upd.reader = { pid: pick.pid, at: Date.now(), i: next };
+        }
+        update(gref(`reveal/${seg}`), upd);
       };
+      const pn = $('#phase-next'); if (pn) pn.onclick = () => setPhase(nextPhaseAfterReveal(seg));
     } else if (!isAdmin()) {
       ra.innerHTML = review
         ? `<p class="muted" style="text-align:center">Cuando terminéis de comentar, la administradora abre lo siguiente 🍿</p>`
@@ -1014,14 +1046,17 @@ function renderReader(rv, seg) {
   if (!rd || rd.i !== rv.i) { rz.innerHTML = ''; return; }
   const p = (S.players || {})[rd.pid];
   if (!p) { rz.innerHTML = ''; return; }
-  const spinning = Date.now() - rd.at < 1700;
+  const spinning = Date.now() - rd.at < 1900;
   if (spinning && readerAnimFor !== rd.at) {
     readerAnimFor = rd.at;
-    rz.innerHTML = `<div class="reader-chip spin" id="reader-chip">🎡 <span id="reader-face">🦊</span> …</div>`;
+    rz.innerHTML = `<div class="reader-big spin" id="reader-chip">
+      <span class="reader-face" id="reader-face">🦊</span>
+      <span class="reader-label">🎡 Sorteando quién la lee…</span>
+    </div>`;
     const ps = participants();
     const iv = setInterval(() => {
       const face = $('#reader-face');
-      if (!face || Date.now() - rd.at >= 1700) {
+      if (!face || Date.now() - rd.at >= 1900) {
         clearInterval(iv);
         if (dynamicUpdate) dynamicUpdate();
         return;
@@ -1030,7 +1065,10 @@ function renderReader(rv, seg) {
       tone(700 + Math.random() * 300, 0, .05, 'square', .06);
     }, 90);
   } else if (!spinning) {
-    rz.innerHTML = `<div class="reader-chip">📖 La lee: ${esc(p.animal)} <b>${esc(p.name)}</b></div>`;
+    rz.innerHTML = `<div class="reader-big done">
+      <span class="reader-face">${esc(p.animal)}</span>
+      <span class="reader-label">📖 ¡La lee <b>${esc(p.name)}</b>!</span>
+    </div>`;
   }
 }
 
@@ -1161,7 +1199,7 @@ function renderFinished() {
     ${topbarHTML()}
     <div style="text-align:center;margin:6px 0 16px">
       <h1 class="title" style="font-size:36px">¡Retro terminada! 🎆</h1>
-      <p class="subtitle">Gracias por abrir las cartas… y un poquito el corazón 💙</p>
+      ${iAmPresenter() ? '' : '<p class="subtitle">Gracias por abrir las cartas… y un poquito el corazón 💙</p>'}
     </div>
     ${inv ? `
     <div class="msg-card">
@@ -1171,8 +1209,8 @@ function renderFinished() {
       <p class="muted mt">Este mensaje es solo para ti — nadie más lo ve.</p>
     </div>` : isAdmin() ? `
     <div class="msg-card">
-      <div class="to">¡Gran retro, administradora! ⭐</div>
-      <div class="body">Cada persona está viendo ahora su mensaje secreto. Abajo tienes todas las cartas y el resumen para compartir.</div>
+      <div class="to">¡Gran retro! ⭐</div>
+      <div class="body">Gracias por abrir las cartas… y un poquito el corazón 💙</div>
       <div class="seal">🎉</div>
     </div>` : ''}
     ${podiumHTML()}

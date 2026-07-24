@@ -331,13 +331,19 @@ textarea { resize: vertical; min-height: 88px; }
   100% { transform: translate(var(--cx, 0px), var(--cy, 200px)) rotate(var(--cr, 360deg)); opacity: 0; }
 }
 
-/* ---------- ruleta de lectura ---------- */
+/* ---------- ruleta de lectura (grande, automática al voltear) ---------- */
 #reader-zone { display: flex; justify-content: center; }
-.reader-chip {
-  background: #fff; border-radius: 999px; padding: 10px 20px; font-size: 16px; font-weight: 700;
-  box-shadow: 0 6px 18px rgba(41,60,142,.18); animation: fadeUp .3s ease both;
+.reader-big {
+  display: flex; align-items: center; gap: 14px;
+  background: #fff; border-radius: 22px; padding: 14px 28px;
+  box-shadow: 0 10px 28px rgba(41,60,142,.22); animation: fadeUp .3s ease both;
 }
-.reader-chip.spin { animation: pulse .4s ease infinite alternate; }
+.reader-big .reader-face { font-size: 48px; line-height: 1; }
+.reader-big .reader-label { font-family: 'Fredoka'; font-size: 20px; color: var(--flesip); font-weight: 600; }
+.reader-big.spin { animation: pulse .35s ease infinite alternate; }
+.reader-big.spin .reader-face { animation: wiggle .4s ease infinite; }
+.reader-big.done { border: 3px solid var(--flesip-soft); }
+.reader-big.done .reader-face { animation: msgPop .6s cubic-bezier(.2,1.4,.4,1) both; }
 
 /* ---------- votación final (dot-voting) ---------- */
 .dv-item {
