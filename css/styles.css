@@ -268,6 +268,39 @@ textarea { resize: vertical; min-height: 88px; }
 .comment-form { display: flex; gap: 6px; }
 .comment-form input { margin-top: 0; padding: 8px 12px; font-size: 13px; border-radius: 10px; }
 
+/* ---------- puntuación 1-10 (ronda de prueba) ---------- */
+.score-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; margin-top: 10px; }
+.score-btn {
+  font: inherit; font-weight: 800; font-size: 15px; padding: 10px 0; border-radius: 10px;
+  border: 2px solid #dfe4f5; background: #fff; cursor: pointer; transition: all .12s;
+}
+.score-btn:hover { transform: translateY(-3px); border-color: var(--flesip-light); }
+.score-btn.sel { background: linear-gradient(135deg, var(--flesip-light), var(--flesip)); color: #fff; border-color: var(--flesip); transform: scale(1.08); }
+.score-big { font-family: 'Fredoka'; font-size: 54px; color: var(--flesip); font-weight: 700; }
+.score-big span { font-size: 22px; color: var(--muted); }
+
+/* bloque naranja "a mejorar" en la carta grande */
+.mej-block { background: #fff3e0; border-radius: 12px; padding: 12px 14px; font-size: 15px; width: 100%; }
+.mej-block b { color: var(--amber); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; display: block; margin-bottom: 4px; }
+
+/* carta actual en el atril (votos + comentarios bajo la carta grande) */
+.current-controls { width: min(88vw, 460px); }
+.current-controls .rcard.spotlight { border-top: none; box-shadow: 0 8px 24px rgba(41,60,142,.15); animation: fadeUp .4s ease both; }
+
+/* ---------- alarma de fin de tiempo ---------- */
+.time-flash {
+  position: fixed; inset: 0; z-index: 90; pointer-events: none;
+  animation: flashAlarm .65s ease 4;
+}
+@keyframes flashAlarm { 50% { background: rgba(236, 72, 153, .28); } }
+#time-banner {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 95;
+  background: linear-gradient(135deg, #f472b6, var(--pink)); color: #fff; font-weight: 800; font-size: 15px;
+  padding: 13px 24px; border-radius: 999px; box-shadow: 0 10px 30px rgba(236,72,153,.5);
+  animation: bannerShake .5s ease infinite; max-width: 92vw; text-align: center;
+}
+@keyframes bannerShake { 0%,100% { transform: translateX(-50%) rotate(-1.2deg); } 50% { transform: translateX(-50%) rotate(1.2deg); } }
+
 /* ---------- pregunta extra sí/no ---------- */
 .yesno { display: flex; gap: 14px; justify-content: center; margin-top: 18px; }
 .yesno .btn { min-width: 120px; font-size: 18px; }

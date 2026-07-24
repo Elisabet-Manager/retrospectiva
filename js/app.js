@@ -1,5 +1,5 @@
 // ============================================================
-//  Retro Flesip — juego de cartas anónimo para retrospectivas
+//  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
 import { firebaseConfig } from './firebase-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
@@ -10,21 +10,28 @@ import {
 // ---------- constantes ----------
 const ANIMALS = ['🦊','🐼','🐸','🦁','🐙','🦄','🐢','🐧','🦜','🐬','🐨','🐝','🐯','🦉','🐹','🦋'];
 const REACTIONS = ['👍','❤️','👏','💡','🔥'];
-const QUESTIONS = {
-  r1: { title: '¿Qué hicimos bien? 🥳', hint: 'Escribe una cosa que consideras que se hizo bien' },
-  r2: { title: '¿En qué podemos mejorar? 🚀', hint: 'Una cosa a mejorar + tu propuesta de mejora' },
-};
+const SHUFFLE_MS = 1300;
 const PHASE_LABEL = {
-  lobby: '🛋️ Sala de espera', write_r1: '✍️ Ronda 1 — escribiendo', reveal_r1: '🃏 Ronda 1 — descubriendo',
-  extra_r1: '💬 Comentarios extra', reveal_r1x: '✨ Cartas nuevas', write_r2: '✍️ Ronda 2 — escribiendo',
-  reveal_r2: '🃏 Ronda 2 — descubriendo', extra_r2: '💬 Comentarios extra', reveal_r2x: '✨ Cartas nuevas',
+  lobby: '🛋️ Sala de espera',
+  write_r0: '🎲 Ronda de prueba — escribiendo', reveal_r0: '🎲 Ronda de prueba — descubriendo',
+  write_r1: '✍️ Ronda 1 — escribiendo', reveal_r1: '🃏 Ronda 1 — descubriendo',
+  extra_r1: '💬 Comentarios extras', reveal_r1x: '✨ Cartas nuevas',
+  write_r2: '✍️ Ronda 2 — escribiendo', reveal_r2: '🃏 Ronda 2 — descubriendo',
+  extra_r2: '💬 Comentarios extras', reveal_r2x: '✨ Cartas nuevas',
   finished: '🎆 ¡Retro terminada!',
 };
 const SEG_OF_PHASE = {
+  write_r0: 'r0', reveal_r0: 'r0',
   write_r1: 'r1', reveal_r1: 'r1', extra_r1: 'r1x', reveal_r1x: 'r1x',
   write_r2: 'r2', reveal_r2: 'r2', extra_r2: 'r2x', reveal_r2x: 'r2x',
 };
-const SEG_TITLES = { r1: 'Ronda 1 · ¿Qué hicimos bien?', r1x: 'Extras de la ronda 1', r2: 'Ronda 2 · ¿En qué podemos mejorar?', r2x: 'Extras de la ronda 2' };
+const WRITE_PHASE_OF_SEG = { r0: 'write_r0', r1: 'write_r1', r2: 'write_r2', r1x: 'extra_r1', r2x: 'extra_r2' };
+const SEG_TITLES = {
+  r0: 'Ronda de prueba · ¿Cómo estás hoy?',
+  r1: 'Ronda 1 · ¿Qué hicimos bien?', r1x: 'Extras de la ronda 1',
+  r2: 'Ronda 2 · ¿En qué podemos mejorar?', r2x: 'Extras de la ronda 2',
+};
+const ALL_SEGS = ['r0', 'r1', 'r1x', 'r2', 'r2x'];
 
 // ---------- estado global ----------
 let db = null;
@@ -34,8 +41,11 @@ let me = null;           // {pid, adminKey?}
 let currentViewKey = ''; // para no reconstruir la vista mientras se escribe
 let dynamicUpdate = null;
 let timerInterval = null;
-let beeped = false;
+let timeUpAt = 0;        // marca local del último "tiempo cumplido" avisado
+let editing = false;     // el jugador está editando su carta ya enviada
+let summaryMode = false;
 let unsubGame = null;
+let shuffleSoundAt = 0;
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const app = $('#app');
@@ -52,39 +62,53 @@ function toast(msg) {
   setTimeout(() => t.remove(), 3200);
 }
 
-function beep() {
+// ---------- sonidos ----------
+let audioCtx = null;
+function tone(freq, delay = 0, dur = .2, type = 'sine', vol = .18) {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    [0, .25, .5].forEach(d => {
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.connect(g); g.connect(ctx.destination);
-      o.frequency.value = 880; g.gain.setValueAtTime(.18, ctx.currentTime + d);
-      g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + d + .2);
-      o.start(ctx.currentTime + d); o.stop(ctx.currentTime + d + .22);
-    });
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type; o.frequency.value = freq;
+    o.connect(g); g.connect(audioCtx.destination);
+    const t0 = audioCtx.currentTime + delay;
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(.001, t0 + dur);
+    o.start(t0); o.stop(t0 + dur + .05);
   } catch (e) { /* sin sonido, no pasa nada */ }
 }
+function xylophone() { [523, 659, 784, 1047, 784, 1319].forEach((f, i) => tone(f, i * .09, .3, 'triangle', .22)); }
+function alarmSound() { [0, .35, .7].forEach(d => { tone(880, d, .16, 'square', .14); tone(660, d + .17, .16, 'square', .14); }); }
 
 function saveLocal() { localStorage.setItem('retro_' + gid, JSON.stringify(me)); }
 function loadLocal(g) { try { return JSON.parse(localStorage.getItem('retro_' + g)) || {}; } catch { return {}; } }
+const myCardKey = seg => `mycard_${gid}_${seg}`;
 
 const gref = (path = '') => ref(db, `games/${gid}${path ? '/' + path : ''}`);
 const isAdmin = () => !!(me && me.adminKey && S && S.meta && me.adminKey === S.meta.adminKey);
+const iAmPresenter = () => isAdmin() && me.pid === 'admin'; // el admin presenta, no juega
 const myPlayer = () => (S && S.players && me && me.pid) ? S.players[me.pid] : null;
 
 function playerList() { return Object.entries(S.players || {}).map(([pid, p]) => ({ pid, ...p })); }
-function seatPlayers() { return playerList().filter(p => !p.isAdmin); }
+function participants() { return playerList().filter(p => !p.isAdmin); } // los que juegan (el admin no)
 function cardsOf(seg) { return Object.entries((S.cards || {})[seg] || {}).map(([cid, c]) => ({ cid, ...c })); }
 function doneOf(seg) { return (S.done || {})[seg] || {}; }
-function allDone(seg) { const d = doneOf(seg); return playerList().every(p => d[p.pid]); }
-function pendingNames(seg) { const d = doneOf(seg); return playerList().filter(p => !d[p.pid] && !p.isAdmin).map(p => `${p.animal} ${p.name}`); }
+function allDone(seg) { const d = doneOf(seg); const ps = participants(); return ps.length > 0 && ps.every(p => d[p.pid]); }
+function pendingNames(seg) { const d = doneOf(seg); return participants().filter(p => !d[p.pid]).map(p => `${p.animal} ${p.name}`); }
+function cardScore(cid) {
+  const rx = (S.reactions || {})[cid] || {};
+  const nr = Object.values(rx).reduce((a, b) => a + (b || 0), 0);
+  const nc = Object.keys((S.comments || {})[cid] || {}).length;
+  return nr + nc;
+}
+// evita machacar un contenedor mientras se escribe dentro
+function typingInside(el) {
+  const a = document.activeElement;
+  return el && a && el.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA');
+}
 
 // ============================================================
 //  ARRANQUE + ROUTER
 // ============================================================
-// route() usa summaryMode: se declara aquí para que exista antes del primer init()
-let summaryMode = false;
-
 window.addEventListener('hashchange', route);
 init();
 
@@ -105,6 +129,7 @@ function route() {
     const g = mKey[1];
     const local = loadLocal(g);
     local.adminKey = mKey[2];
+    local.pid = 'admin';
     localStorage.setItem('retro_' + g, JSON.stringify(local));
     location.hash = '#/g/' + g;
     return;
@@ -130,7 +155,7 @@ function openGame(g, summary) {
 }
 function closeGame() {
   if (unsubGame) { unsubGame(); unsubGame = null; }
-  gid = null; S = null; me = null; currentViewKey = '';
+  gid = null; S = null; me = null; currentViewKey = ''; editing = false;
 }
 
 function setupPresence() {
@@ -150,8 +175,7 @@ function render() {
   const phase = S.meta.phase;
   const seg = SEG_OF_PHASE[phase];
   const iDone = seg ? !!doneOf(seg)[me.pid] : false;
-  const joined = !!myPlayer() || isAdmin() && S.players && S.players['admin'];
-  const key = [summaryMode ? 'sum' : 'game', phase, isAdmin(), !!myPlayer(), iDone].join('|');
+  const key = [summaryMode ? 'sum' : 'game', phase, isAdmin(), !!myPlayer(), iDone, editing].join('|');
 
   if (key !== currentViewKey) {
     currentViewKey = key;
@@ -171,7 +195,7 @@ function renderNeedsConfig() {
   <div class="screen"><div class="panel" style="text-align:center">
     <div style="font-size:52px">🔌</div>
     <h1 class="title">Falta conectar Firebase</h1>
-    <p class="subtitle">Aún no se ha pegado la configuración de Firebase en <code>js/firebase-config.js</code>. En cuanto esté, esta pantalla desaparece.</p>
+    <p class="subtitle">Aún no se ha pegado la configuración de Firebase en <code>js/firebase-config.js</code>.</p>
   </div></div>`;
 }
 function renderNotFound() {
@@ -192,7 +216,7 @@ function renderHome() {
   <div class="screen">
     <div style="text-align:center;margin-bottom:18px">
       <div class="brand">FLESIP</div>
-      <h1 class="title" style="font-size:38px">Retro de cartas 🃏</h1>
+      <h1 class="title" style="font-size:38px">¡Retrosip! 🃏</h1>
       <p class="subtitle">Respuestas anónimas, cartas boca abajo y cero vergüenza.</p>
     </div>
     <div class="panel">
@@ -203,6 +227,7 @@ function renderHome() {
       <p class="muted">El mensaje solo lo verá esa persona al terminar el juego, con los fuegos artificiales 🎆</p>
       <div id="invites"></div>
       <div class="row mt"><button class="btn secondary" id="add-invite">➕ Añadir persona</button></div>
+      <p class="muted mt">💡 Tú eres la administradora y presentas el juego sin jugar. Si también quieres jugar, añade tu propio email y entra con el enlace de jugadores desde otra ventana (incógnito) o desde el móvil.</p>
       <div class="row center mt"><button class="btn big" id="create">🚀 Crear la retro</button></div>
     </div>
   </div>`;
@@ -239,7 +264,7 @@ function renderHome() {
     await set(newRef, {
       meta: { name, adminKey, phase: 'lobby', createdAt: Date.now() },
       invites: invitesObj,
-      players: { admin: { name: 'Facilitadora', animal: '⭐', isAdmin: true, online: true } },
+      players: { admin: { name: 'Administradora', animal: '⭐', isAdmin: true, online: true } },
     });
     localStorage.setItem('retro_' + newRef.key, JSON.stringify({ pid: 'admin', adminKey }));
     location.hash = '#/g/' + newRef.key;
@@ -251,9 +276,9 @@ function renderHome() {
 //  UNIRSE — elegir email → nombre + animalito
 // ============================================================
 function renderJoin() {
-  // si tengo adminKey válida pero no player (caso raro), créame como admin
+  // el admin entra directo como presentadora
   if (isAdmin()) {
-    set(gref('players/admin'), { name: 'Facilitadora', animal: '⭐', isAdmin: true, online: true });
+    set(gref('players/admin'), { name: 'Administradora', animal: '⭐', isAdmin: true, online: true });
     me.pid = 'admin'; saveLocal();
     return;
   }
@@ -262,7 +287,7 @@ function renderJoin() {
   app.innerHTML = `
   <div class="screen">
     <div style="text-align:center;margin-bottom:14px">
-      <div class="brand">FLESIP · RETRO</div>
+      <div class="brand">FLESIP · RETROSIP</div>
       <h1 class="title">${esc(S.meta.name)}</h1>
       <p class="subtitle">¿Quién eres? Elige tu email 👇</p>
     </div>
@@ -308,7 +333,6 @@ function renderJoin() {
     if (!chosenInvite) return toast('Elige tu email');
     if (!name) return toast('Escribe tu nombre');
     if (!chosenAnimal) return toast('¡Elige un animalito! 🐾');
-    // comprueba que nadie lo pilló mientras tanto
     const snap = await get(gref('players'));
     const taken = Object.values(snap.val() || {}).some(p => p.inviteId === chosenInvite);
     if (taken) { toast('Vaya, alguien acaba de coger ese email 😅'); currentViewKey = ''; render(); return; }
@@ -325,10 +349,17 @@ function renderJoin() {
 // ============================================================
 function renderPhase(phase, seg, iDone) {
   if (phase === 'lobby') return renderTable({ mode: 'lobby' });
-  if (phase.startsWith('write_')) return iDone ? renderTable({ mode: 'waiting', seg }) : renderWrite(seg);
   if (phase.startsWith('reveal_')) return renderReveal(seg);
-  if (phase.startsWith('extra_')) return iDone ? renderTable({ mode: 'extra-wait', seg }) : renderExtra(seg);
   if (phase === 'finished') return renderFinished();
+  // el admin presenta: nunca escribe, siempre ve la mesa
+  if (iAmPresenter()) {
+    return renderTable({ mode: phase.startsWith('extra_') ? 'extra-wait' : 'waiting', seg });
+  }
+  if (phase.startsWith('write_')) {
+    if (!iDone || editing) return renderWrite(seg);
+    return renderTable({ mode: 'waiting', seg });
+  }
+  if (phase.startsWith('extra_')) return iDone ? renderTable({ mode: 'extra-wait', seg }) : renderExtra(seg);
 }
 
 // ---------- barra superior ----------
@@ -341,25 +372,50 @@ function topbarHTML() {
   </div>`;
 }
 
-// ---------- cronómetro (visible para todos, lo maneja la admin) ----------
-function timerControlsHTML() {
+// ---------- controles del admin (cronómetro + reinicios) ----------
+function adminControlsHTML({ withTimer = true } = {}) {
   if (!isAdmin()) return '';
+  const seg = SEG_OF_PHASE[S.meta.phase];
   return `
-  <div class="row center mt no-print" id="timer-controls">
-    <span class="muted">⏱️ Cronómetro:</span>
-    ${[1, 2, 3, 5].map(m => `<button class="btn small secondary t-set" data-m="${m}">${m} min</button>`).join('')}
-    <button class="btn small ghost" id="t-stop">✖ parar</button>
+  <div class="no-print" id="admin-controls">
+    ${withTimer ? `
+    <div class="row center mt">
+      <span class="muted">⏱️ Cronómetro:</span>
+      ${[1, 2, 3, 5].map(m => `<button class="btn small secondary t-set" data-m="${m}">${m} min</button>`).join('')}
+      <button class="btn small ghost" id="t-stop">✖ parar</button>
+    </div>` : ''}
+    <div class="row center" style="margin-top:8px">
+      ${seg ? `<button class="btn small ghost" id="reset-round">↺ Reiniciar esta ronda</button>` : ''}
+      <button class="btn small ghost" id="reset-game">🗑️ Reiniciar el juego entero</button>
+    </div>
   </div>`;
 }
-function bindTimerControls(root = app) {
+function bindAdminControls(root = app) {
   root.querySelectorAll('.t-set').forEach(b => b.onclick = () => {
     const m = +b.dataset.m;
     set(gref('timer'), { endsAt: Date.now() + m * 60000, min: m });
-    beeped = false;
   });
   const stop = root.querySelector('#t-stop');
   if (stop) stop.onclick = () => set(gref('timer'), null);
+  const rr = root.querySelector('#reset-round');
+  if (rr) rr.onclick = () => {
+    const seg = SEG_OF_PHASE[S.meta.phase]; if (!seg) return;
+    if (!confirm('¿Reiniciar esta ronda? Se borran sus cartas y todos vuelven a escribir.')) return;
+    update(gref(), {
+      ['cards/' + seg]: null, ['done/' + seg]: null, ['reveal/' + seg]: null,
+      'meta/phase': WRITE_PHASE_OF_SEG[seg], timer: null,
+    });
+    toast('Ronda reiniciada ↺');
+  };
+  const rg = root.querySelector('#reset-game');
+  if (rg) rg.onclick = () => {
+    if (!confirm('¿Reiniciar el juego ENTERO? Se borran todas las cartas, votos y comentarios (los jugadores se mantienen).')) return;
+    update(gref(), { cards: null, done: null, reveal: null, reactions: null, comments: null, timer: null, 'meta/phase': 'lobby' });
+    toast('Juego reiniciado 🗑️');
+  };
 }
+
+// ---------- cronómetro (chip visible para todos) ----------
 function tickTimerSetup() {
   if (timerInterval) return;
   timerInterval = setInterval(() => {
@@ -371,9 +427,22 @@ function tickTimerSetup() {
     const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
     const txt = $('#timer-txt'); if (txt) txt.textContent = `${mm}:${String(ss).padStart(2, '0')}`;
     chip.classList.toggle('warn', left > 0 && left < 11000);
-    if (left === 0 && !beeped) { beeped = true; beep(); toast('⏱️ ¡Tiempo! (se puede seguir escribiendo)'); }
-    if (left > 0) beeped = false;
+    if (left === 0 && timeUpAt !== t.endsAt) { timeUpAt = t.endsAt; timeUp(); }
   }, 400);
+}
+function timeUp() {
+  alarmSound();
+  // destello de pantalla
+  const flash = document.createElement('div');
+  flash.className = 'time-flash';
+  document.body.appendChild(flash);
+  setTimeout(() => flash.remove(), 2600);
+  // banner de segundos extra
+  const b = document.createElement('div');
+  b.id = 'time-banner';
+  b.textContent = '⏰ ¡Tiempo! Tienes 10 segundos extra para terminar de escribir ✍️';
+  document.body.appendChild(b);
+  setTimeout(() => { alarmSound(); b.remove(); }, 10000);
 }
 
 // ---------- LA MESA ----------
@@ -390,13 +459,13 @@ function renderTable({ mode, seg }) {
         <div class="table-msg" id="table-msg"></div>
       </div>
     </div>
-    <div id="table-actions" style="text-align:center"></div>
-    ${timerControlsHTML()}
+    <div id="table-actions" style="text-align:center;width:100%;max-width:680px"></div>
+    ${adminControlsHTML()}
   </div>`;
-  bindTimerControls();
+  bindAdminControls();
 
   dynamicUpdate = () => {
-    const players = seatPlayers();
+    const players = participants();
     const done = seg ? doneOf(seg) : {};
     const nCards = seg ? cardsOf(seg).length : 0;
 
@@ -424,37 +493,56 @@ function renderTable({ mode, seg }) {
 
     // mensaje central + acciones
     const msg = $('#table-msg'), actions = $('#table-actions');
-    const total = playerList().length;
-    const nDone = seg ? Object.keys(done).length : 0;
+    const total = players.length;
+    const nDone = seg ? players.filter(p => done[p.pid]).length : 0;
+    const rebuildActions = !typingInside(actions);
 
     if (mode === 'lobby') {
-      const joined = players.length;
       const totalInv = Object.keys(S.invites || {}).length;
-      msg.textContent = joined ? `${joined} de ${totalInv} en la mesa 👋` : 'Esperando a que entre el equipo…';
-      actions.innerHTML = isAdmin()
-        ? `${linksHTML()}<div class="row center mt"><button class="btn big" id="start-r1">🎬 Empezar ronda 1</button></div>`
-        : `<p class="muted mt">La facilitadora empezará la ronda en nada… 🍿</p>`;
-      if (isAdmin()) { bindLinks(); $('#start-r1').onclick = () => setPhase('write_r1'); }
+      msg.textContent = players.length ? `${players.length} de ${totalInv} en la mesa 👋` : 'Esperando a que entre el equipo…';
+      if (isAdmin()) {
+        if (rebuildActions) {
+          actions.innerHTML = `${linksHTML()}${addPersonHTML()}
+          <div class="row center mt">
+            <button class="btn big" id="start-r0">🎲 Empezar con la ronda de prueba</button>
+          </div>
+          <div class="row center"><button class="btn ghost" id="skip-r0">Saltar la prueba e ir directo a la ronda 1 →</button></div>`;
+          bindLinks(); bindAddPerson();
+          $('#start-r0').onclick = () => setPhase('write_r0');
+          $('#skip-r0').onclick = () => setPhase('write_r1');
+        }
+      } else {
+        actions.innerHTML = `<p class="muted mt">La administradora empezará la ronda en nada… 🍿</p>`;
+      }
     } else { // waiting / extra-wait
       const pend = pendingNames(seg);
-      const adminPending = !doneOf(seg)['admin'];
-      msg.innerHTML = pend.length || adminPending
-        ? `Faltan por jugar:<br>${pend.map(esc).join(' · ')}${adminPending ? (pend.length ? ' · ' : '') + '⭐ facilitadora' : ''}`
+      msg.innerHTML = pend.length
+        ? `Faltan por jugar:<br>${pend.map(esc).join(' · ')}`
         : '¡Todas las cartas están en el montón! 🎉';
       if (isAdmin()) {
+        if (!rebuildActions) return;
         const all = allDone(seg);
         if (mode === 'waiting') {
           actions.innerHTML = `<div class="row center mt">
             <button class="btn big ${all ? 'green' : ''}" id="do-reveal" ${nCards ? '' : 'disabled'}>
               🔀 Barajar y descubrir ${all ? '' : `(faltan ${total - nDone})`}
-            </button></div>`;
+            </button></div>${addPersonHTML()}`;
           $('#do-reveal').onclick = () => startReveal(seg);
+          bindAddPerson();
         } else { // extra-wait
-          actions.innerHTML = all ? extraNextHTML(seg) : `<p class="muted mt">Esperando respuestas… (${nDone}/${total})</p>`;
+          actions.innerHTML = (all ? extraNextHTML(seg) : `<p class="muted mt">Esperando respuestas… (${nDone}/${total})</p>`) + addPersonHTML();
           if (all) bindExtraNext(seg);
+          bindAddPerson();
         }
+      } else if (mode === 'waiting') {
+        const mycid = localStorage.getItem(myCardKey(seg));
+        const canEdit = mycid && (S.cards || {})[seg] && S.cards[seg][mycid];
+        actions.innerHTML = `<p class="muted mt">Tu carta ya está en el montón 😎 Esperando al resto…</p>
+          ${canEdit ? `<div class="row center mt"><button class="btn secondary" id="edit-mine">✏️ Ver / editar mi carta</button></div>` : ''}`;
+        const em = $('#edit-mine');
+        if (em) em.onclick = () => { editing = true; currentViewKey = ''; render(); };
       } else {
-        actions.innerHTML = `<p class="muted mt">Tu carta ya está en el montón 😎 Esperando al resto…</p>`;
+        actions.innerHTML = `<p class="muted mt">Respuesta enviada 😎 Esperando al resto…</p>`;
       }
     }
   };
@@ -465,7 +553,7 @@ function linksHTML() {
   const playerLink = `${base}#/g/${gid}`;
   const adminLink = `${base}#/g/${gid}/k/${S.meta.adminKey}`;
   return `
-  <div class="panel mt" style="max-width:620px;margin-inline:auto;text-align:left">
+  <div class="panel mt" style="text-align:left">
     <b>🔗 Enlace para el equipo</b> <span class="muted">(compártelo en la reunión)</span>
     <div class="link-box"><code>${playerLink}</code><button class="btn small" id="copy-player">Copiar</button></div>
     <b style="display:block;margin-top:12px">🗝️ Tu enlace de admin</b> <span class="muted">(guárdalo, no lo compartas)</span>
@@ -479,41 +567,121 @@ function bindLinks() {
   if (ca) ca.onclick = () => navigator.clipboard.writeText(`${base}#/g/${gid}/k/${S.meta.adminKey}`).then(() => toast('Enlace de admin copiado 🗝️'));
 }
 
+// añadir personas en cualquier momento (solo admin)
+function addPersonHTML() {
+  return `
+  <details class="panel mt" style="text-align:left">
+    <summary style="cursor:pointer;font-weight:800;color:var(--flesip)">➕ Añadir persona a la partida</summary>
+    <label class="field mt">Email
+      <input type="email" id="np-email" placeholder="email@flesip.com">
+    </label>
+    <label class="field mt">Mensaje final secreto 💌
+      <textarea id="np-msg" placeholder="Se le mostrará al terminar el juego"></textarea>
+    </label>
+    <div class="row center mt"><button class="btn small" id="np-add">Añadir a la mesa</button></div>
+  </details>`;
+}
+function bindAddPerson() {
+  const b = $('#np-add');
+  if (!b) return;
+  b.onclick = async () => {
+    const email = $('#np-email').value.trim().toLowerCase();
+    const message = $('#np-msg').value.trim();
+    if (!email) return toast('Escribe el email');
+    if (!message) return toast('Escribe también su mensaje final secreto 💌');
+    await set(gref('invites/' + rand(8)), { email, message });
+    toast(`${email} añadido — ya puede entrar con el enlace 🎉`);
+  };
+}
+
 // ---------- ESCRITURA ----------
 function renderWrite(seg) {
-  const q = QUESTIONS[seg];
+  const editCid = editing ? localStorage.getItem(myCardKey(seg)) : null;
+  const prev = editCid ? ((S.cards || {})[seg] || {})[editCid] || {} : {};
   const two = seg === 'r2';
+  const warm = seg === 'r0';
+
+  let inner;
+  if (warm) {
+    inner = `
+      <h2 class="q-title">¿Cómo estás hoy? 🎲</h2>
+      <p class="q-sub">Ronda de prueba para calentar motores (también anónima)</p>
+      <label class="field mt">Puntúa tu día del 1 al 10 <span class="req-hint">* obligatorio</span></label>
+      <div class="score-grid" id="score-grid">
+        ${Array.from({ length: 10 }, (_, i) => `<button class="score-btn ${prev.nota === i + 1 ? 'sel' : ''}" data-n="${i + 1}">${i + 1}</button>`).join('')}
+      </div>
+      <label class="field mt">¿Estás emocionado por jugar a ¡Retrosip!? <span class="req-hint">* obligatorio</span>
+        <textarea id="a1" placeholder="Cuéntanos…">${esc(prev.emocion || '')}</textarea>
+      </label>`;
+  } else if (two) {
+    inner = `
+      <h2 class="q-title">¿En qué podemos mejorar? 🚀</h2>
+      <p class="q-sub">Una cosa a mejorar + tu propuesta de mejora</p>
+      <label class="field mt">¿Qué se puede mejorar? <span class="req-hint">* obligatorio</span>
+        <textarea id="a1" placeholder="Escribe una cosa que se puede mejorar…">${esc(prev.mejora || '')}</textarea>
+      </label>
+      <label class="field mt">¿Cuál es tu propuesta de mejora? <span class="req-hint">* obligatorio</span>
+        <textarea id="a2" placeholder="¿Cómo lo mejorarías tú?">${esc(prev.propuesta || '')}</textarea>
+      </label>`;
+  } else {
+    inner = `
+      <h2 class="q-title">¿Qué hicimos bien? 🥳</h2>
+      <p class="q-sub">Escribe una cosa que consideras que se hizo bien</p>
+      <label class="field mt">Tu respuesta <span class="req-hint">* obligatorio</span>
+        <textarea id="a1" placeholder="Escribe una cosa que se hizo bien…">${esc(prev.text || '')}</textarea>
+      </label>`;
+  }
+
   app.innerHTML = `
   <div class="screen">
     ${topbarHTML()}
     <div class="panel" style="max-width:560px">
-      <h2 class="q-title">${q.title}</h2>
-      <p class="q-sub">${q.hint}</p>
-      ${two ? `
-        <label class="field mt">¿Qué se puede mejorar? <span class="req-hint">* obligatorio</span>
-          <textarea id="a1" placeholder="Escribe una cosa que se puede mejorar…"></textarea>
-        </label>
-        <label class="field mt">¿Cuál es tu propuesta de mejora? <span class="req-hint">* obligatorio</span>
-          <textarea id="a2" placeholder="¿Cómo lo mejorarías tú?"></textarea>
-        </label>`
-        : `
-        <label class="field mt">Tu respuesta <span class="req-hint">* obligatorio</span>
-          <textarea id="a1" placeholder="Escribe una cosa que se hizo bien…"></textarea>
-        </label>`}
+      ${inner}
       <p class="muted mt">🤫 Tu respuesta es 100% anónima: en cuanto la envíes, tu carta cae al montón sin tu nombre.</p>
-      <div class="row center mt"><button class="btn big" id="send">🂠 Enviar mi carta al montón</button></div>
+      <div class="row center mt">
+        <button class="btn big" id="send">${editCid ? '💾 Guardar cambios' : '🂠 Enviar mi carta al montón'}</button>
+        ${editCid ? `<button class="btn ghost" id="cancel-edit">← Volver sin cambiar</button>` : ''}
+      </div>
     </div>
-    ${timerControlsHTML()}
   </div>`;
-  bindTimerControls();
+
+  let nota = prev.nota || 0;
+  if (warm) {
+    app.querySelectorAll('.score-btn').forEach(b => b.onclick = () => {
+      nota = +b.dataset.n;
+      app.querySelectorAll('.score-btn').forEach(x => x.classList.remove('sel'));
+      b.classList.add('sel');
+    });
+  }
+  const ce = $('#cancel-edit');
+  if (ce) ce.onclick = () => { editing = false; currentViewKey = ''; render(); };
+
   $('#send').onclick = async () => {
-    const a1 = $('#a1').value.trim();
-    const a2 = two ? $('#a2').value.trim() : null;
-    if (!a1 || (two && !a2)) return toast('Los campos son obligatorios: rellénalos todos 🙏');
-    const card = two ? { mejora: a1, propuesta: a2 } : { text: a1 };
-    await push(gref('cards/' + seg), card);
-    await set(gref(`done/${seg}/${me.pid}`), true);
-    toast('¡Carta enviada al montón! 🃏');
+    let card;
+    if (warm) {
+      const emocion = $('#a1').value.trim();
+      if (!nota || !emocion) return toast('La puntuación y la respuesta son obligatorias 🙏');
+      card = { nota, emocion, warm: true };
+    } else if (two) {
+      const a1 = $('#a1').value.trim(), a2 = $('#a2').value.trim();
+      if (!a1 || !a2) return toast('Los campos son obligatorios: rellénalos todos 🙏');
+      card = { mejora: a1, propuesta: a2 };
+    } else {
+      const a1 = $('#a1').value.trim();
+      if (!a1) return toast('El campo es obligatorio 🙏');
+      card = { text: a1 };
+    }
+    if (editCid) {
+      await set(gref(`cards/${seg}/${editCid}`), card);
+      editing = false;
+      toast('Carta actualizada ✏️');
+    } else {
+      const cref = await push(gref('cards/' + seg), card);
+      localStorage.setItem(myCardKey(seg), cref.key);
+      await set(gref(`done/${seg}/${me.pid}`), true);
+      toast('¡Carta enviada al montón! 🃏');
+    }
+    currentViewKey = ''; render();
   };
   dynamicUpdate = () => {};
 }
@@ -542,7 +710,8 @@ function renderExtra(segx) {
   $('#extra-send').onclick = async () => {
     const t = $('#extra-txt').value.trim();
     if (!t) return toast('Escribe tu comentario, es obligatorio si dices que sí 🙂');
-    await push(gref('cards/' + segx), { text: t, extra: true });
+    const cref = await push(gref('cards/' + segx), { text: t, extra: true });
+    localStorage.setItem(myCardKey(segx), cref.key);
     await set(gref(`done/${segx}/${me.pid}`), 'yes');
     toast('¡Carta nueva al montón! ✨');
   };
@@ -551,11 +720,9 @@ function renderExtra(segx) {
 
 function extraNextHTML(segx) {
   const n = cardsOf(segx).length;
-  const nextLabel = segx === 'r1x'
-    ? (n ? '' : '▶️ Empezar ronda 2')
-    : (n ? '' : '🎆 Terminar la retro');
   if (n) return `<p class="muted mt">✨ ¡Hay ${n} carta${n > 1 ? 's' : ''} nueva${n > 1 ? 's' : ''}!</p>
     <div class="row center mt"><button class="btn big green" id="reveal-extras">🔀 Descubrir carta${n > 1 ? 's' : ''} nueva${n > 1 ? 's' : ''}</button></div>`;
+  const nextLabel = segx === 'r1x' ? '▶️ Empezar ronda 2' : '🎆 Terminar la retro';
   return `<p class="muted mt">Nadie añadió nada más.</p>
     <div class="row center mt"><button class="btn big" id="next-phase">${nextLabel}</button></div>`;
 }
@@ -575,6 +742,21 @@ function startReveal(seg) {
   });
 }
 
+function nextPhaseAfterReveal(seg) {
+  return seg === 'r0' ? 'write_r1'
+    : seg === 'r1' ? 'extra_r1'
+    : seg === 'r1x' ? 'write_r2'
+    : seg === 'r2' ? 'extra_r2'
+    : 'finished';
+}
+function nextPhaseLabel(seg) {
+  return seg === 'r0' ? '▶️ ¡Empezar ronda 1!'
+    : seg === 'r1' ? '💬 ¡¡Ronda de comentarios extras!!'
+    : seg === 'r1x' ? '▶️ Empezar ronda 2'
+    : seg === 'r2' ? '💬 ¡¡Ronda de comentarios extras!!'
+    : '🎆 Terminar la retro';
+}
+
 function renderReveal(seg) {
   app.innerHTML = `
   <div class="screen">
@@ -585,10 +767,13 @@ function renderReveal(seg) {
         <p class="muted" style="text-align:center;font-weight:800">Barajando cartas… 🔀</p>
       </div>
       <div class="flip-zone" id="flip-zone"></div>
+      <div id="current-controls" class="current-controls"></div>
       <div id="reveal-actions" class="no-print"></div>
       <div class="rack" id="rack"></div>
     </div>
+    ${adminControlsHTML({ withTimer: false })}
   </div>`;
+  bindAdminControls();
 
   let lastShownI = null;
 
@@ -596,33 +781,39 @@ function renderReveal(seg) {
     const rv = (S.reveal || {})[seg] || { order: [], i: -1, shuffledAt: 0 };
     const order = rv.order || [];
     const cards = (S.cards || {})[seg] || {};
-    const stillShuffling = Date.now() - (rv.shuffledAt || 0) < 2200 && rv.i === -1;
+    const stillShuffling = Date.now() - (rv.shuffledAt || 0) < SHUFFLE_MS && rv.i === -1;
 
-    // barajado
+    // barajado (con sonido de xilófono, una vez por barajado)
     const sz = $('#shuffle-zone');
     sz.style.display = stillShuffling ? 'block' : 'none';
     if (stillShuffling) {
+      if (shuffleSoundAt !== rv.shuffledAt) { shuffleSoundAt = rv.shuffledAt; xylophone(); }
       $('#shuffle-pile').innerHTML = order.slice(0, 8).map(() => '<div class="pcard"></div>').join('');
-      setTimeout(() => { if (dynamicUpdate) dynamicUpdate(); }, 2300);
+      setTimeout(() => { if (dynamicUpdate) dynamicUpdate(); }, SHUFFLE_MS + 100);
     }
 
     // carta grande actual
     const fz = $('#flip-zone');
-    if (!stillShuffling && rv.i >= 0 && rv.i < order.length) {
-      const cid = order[rv.i];
+    const cc = $('#current-controls');
+    const currentCid = (rv.i >= 0 && rv.i < order.length) ? order[rv.i] : null;
+    if (!stillShuffling && currentCid) {
       if (lastShownI !== rv.i) {
         lastShownI = rv.i;
         fz.innerHTML = `<div class="big-card" id="bigcard">
           <div class="face back">🂠</div>
-          <div class="face front">${bigCardInner(cards[cid], seg)}</div>
+          <div class="face front">${bigCardInner(cards[currentCid], seg)}</div>
         </div>`;
         setTimeout(() => { const b = $('#bigcard'); if (b) b.classList.add('flipped'); }, 350);
       }
+      // votos y comentarios de la carta que está en el atril
+      if (!typingInside(cc)) {
+        cc.innerHTML = `<div class="rcard spotlight">${controlsHTML(currentCid)}</div>`;
+        bindCardControls(cc);
+      }
     } else if (!stillShuffling && rv.i === -1) {
       fz.innerHTML = `<div class="big-card"><div class="face back" style="position:relative;backface-visibility:visible">🂠</div></div>`;
+      cc.innerHTML = '';
       lastShownI = null;
-    } else if (rv.i >= order.length - 1 && order.length) {
-      // última ya revelada: se queda visible (el rack ya las tiene todas)
     }
 
     // acciones de la admin
@@ -630,81 +821,52 @@ function renderReveal(seg) {
     if (isAdmin() && !stillShuffling) {
       const done = rv.i >= order.length - 1;
       let btn;
-      if (rv.i === -1) btn = `<button class="btn big green" id="flip-next">👀 Voltear la primera carta</button>`;
+      if (rv.i === -1) btn = `<button class="btn big green" id="flip-next">👀 ¡Dar la vuelta a la primera carta!</button>`;
       else if (!done) btn = `<button class="btn big" id="flip-next">👉 Siguiente carta (${rv.i + 1}/${order.length})</button>`;
-      else {
-        const after = seg === 'r1' ? ['extra_r1', '💬 Pasar a comentarios extra']
-          : seg === 'r1x' ? ['write_r2', '▶️ Empezar ronda 2']
-          : seg === 'r2' ? ['extra_r2', '💬 Pasar a comentarios extra']
-          : ['finished', '🎆 Terminar la retro'];
-        btn = `<button class="btn big green" id="phase-next">${after[1]}</button>`;
-      }
+      else btn = `<button class="btn big green" id="phase-next">${nextPhaseLabel(seg)}</button>`;
       ra.innerHTML = `<div class="row center mt">${btn}</div>`;
       const fn = $('#flip-next'); if (fn) fn.onclick = () => set(gref(`reveal/${seg}/i`), rv.i + 1);
-      const pn = $('#phase-next'); if (pn) pn.onclick = () => {
-        const after = seg === 'r1' ? 'extra_r1' : seg === 'r1x' ? 'write_r2' : seg === 'r2' ? 'extra_r2' : 'finished';
-        setPhase(after);
-      };
+      const pn = $('#phase-next'); if (pn) pn.onclick = () => setPhase(nextPhaseAfterReveal(seg));
     } else if (!isAdmin()) {
-      ra.innerHTML = `<p class="muted" style="text-align:center">La facilitadora va descubriendo las cartas… 🍿</p>`;
+      ra.innerHTML = `<p class="muted" style="text-align:center">La administradora va descubriendo las cartas… 🍿</p>`;
     }
 
-    // estantería con las ya reveladas
-    renderRack($('#rack'), [{ seg, upTo: rv.i }]);
+    // estantería: solo las YA pasadas (la actual vive arriba), ordenadas por reacciones+comentarios
+    renderRack($('#rack'), [{ seg, upTo: rv.i - 1 }]);
   };
 }
 
 function bigCardInner(c, seg) {
   if (!c) return '';
+  if (c.warm) return `
+    <span class="card-tag">🎲 Ronda de prueba</span>
+    <div class="score-big">${esc(String(c.nota))}<span>/10</span></div>
+    <div>${esc(c.emocion)}</div>`;
   if (c.mejora) return `
     <span class="card-tag">A mejorar</span>
-    <div>${esc(c.mejora)}</div>
+    <div class="mej-block"><b>🔧 A mejorar</b>${esc(c.mejora)}</div>
     <div class="prop-block"><b>💡 Propuesta</b>${esc(c.propuesta)}</div>`;
   return `<span class="card-tag">${c.extra ? '✨ Comentario extra' : (seg === 'r1' ? 'Se hizo bien' : 'Carta')}</span><div>${esc(c.text)}</div>`;
 }
 
-// ---------- ESTANTERÍA (cartas boca arriba + votos + comentarios) ----------
-// specs: [{seg, upTo}] — upTo = índice máximo revelado (o Infinity para todas)
-function renderRack(el, specs, { printable = false } = {}) {
-  if (!el) return;
-  // no machacar el rack si se está escribiendo un comentario dentro
-  if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
-
-  el.innerHTML = specs.map(({ seg, upTo }) => {
-    const rv = (S.reveal || {})[seg] || {};
-    const order = rv.order || [];
-    const cards = (S.cards || {})[seg] || {};
-    const shown = order.slice(0, (upTo === Infinity ? order.length : upTo + 1)).filter(cid => cards[cid]);
-    if (!shown.length) return '';
-    return `
-    <h3>${SEG_TITLES[seg]} <span class="muted">(${shown.length})</span></h3>
-    <div class="rack-grid">
-      ${shown.map(cid => {
-        const c = cards[cid];
-        const rx = (S.reactions || {})[cid] || {};
-        const cms = Object.values((S.comments || {})[cid] || {});
-        const mine = new Set(JSON.parse(localStorage.getItem('rx_' + cid) || '[]'));
-        return `
-        <div class="rcard ${c.mejora ? 'improve' : ''} ${c.extra ? 'extra' : ''}">
-          ${c.mejora
-            ? `<div class="txt">${esc(c.mejora)}</div><div class="prop"><b>💡 Propuesta</b>${esc(c.propuesta)}</div>`
-            : `<div class="txt">${c.extra ? '✨ ' : ''}${esc(c.text)}</div>`}
-          ${cms.length ? `<div class="comments">${cms.map(m => `<div class="comment">💬 ${esc(m.text)}</div>`).join('')}</div>` : ''}
-          <div class="react-row">
-            ${REACTIONS.map(e => `<button class="react-btn ${mine.has(e) ? 'mine' : ''} ${printable ? 'no-print-btn' : ''}"
-              data-cid="${cid}" data-e="${e}">${e}${rx[e] ? `<span class="cnt">${rx[e]}</span>` : ''}</button>`).join('')}
-            ${printable ? '' : `<button class="react-btn bubble-btn" data-bubble="${cid}">💬</button>`}
-          </div>
-          <div class="comment-form" id="cf-${cid}" style="display:none">
-            <input type="text" placeholder="Comentario anónimo…" maxlength="240">
-            <button class="btn small" data-send="${cid}">➤</button>
-          </div>
-        </div>`;
-      }).join('')}
+// ---------- votos + comentarios de una carta ----------
+function controlsHTML(cid, { printable = false } = {}) {
+  const rx = (S.reactions || {})[cid] || {};
+  const cms = Object.values((S.comments || {})[cid] || {});
+  const mine = new Set(JSON.parse(localStorage.getItem('rx_' + cid) || '[]'));
+  return `
+    ${cms.length ? `<div class="comments">${cms.map(m => `<div class="comment">💬 ${esc(m.text)}</div>`).join('')}</div>` : ''}
+    <div class="react-row">
+      ${REACTIONS.map(e => `<button class="react-btn ${mine.has(e) ? 'mine' : ''}"
+        data-cid="${cid}" data-e="${e}">${e}${rx[e] ? `<span class="cnt">${rx[e]}</span>` : ''}</button>`).join('')}
+      ${printable ? '' : `<button class="react-btn bubble-btn" data-bubble="${cid}">💬</button>`}
+    </div>
+    <div class="comment-form" data-cf="${cid}" style="display:none">
+      <input type="text" placeholder="Comentario anónimo…" maxlength="240">
+      <button class="btn small" data-send="${cid}">➤</button>
     </div>`;
-  }).join('');
-
-  // votos (toggle anónimo con contador)
+}
+function bindCardControls(el) {
   el.querySelectorAll('.react-btn[data-cid]').forEach(b => b.onclick = () => {
     const { cid, e } = b.dataset;
     const key = 'rx_' + cid;
@@ -714,20 +876,51 @@ function renderRack(el, specs, { printable = false } = {}) {
     localStorage.setItem(key, JSON.stringify([...mine]));
     runTransaction(gref(`reactions/${cid}/${e}`), v => Math.max(0, (v || 0) + (adding ? 1 : -1)));
   });
-  // comentarios
   el.querySelectorAll('[data-bubble]').forEach(b => b.onclick = () => {
-    const f = $('#cf-' + b.dataset.bubble, el);
+    const f = el.querySelector(`[data-cf="${b.dataset.bubble}"]`);
+    if (!f) return;
     f.style.display = f.style.display === 'none' ? 'flex' : 'none';
     if (f.style.display === 'flex') f.querySelector('input').focus();
   });
   el.querySelectorAll('[data-send]').forEach(b => b.onclick = () => {
     const cid = b.dataset.send;
-    const inp = $('#cf-' + cid + ' input', el);
+    const inp = el.querySelector(`[data-cf="${cid}"] input`);
     const t = inp.value.trim();
     if (!t) return;
     push(gref('comments/' + cid), { text: t, t: Date.now() });
     inp.value = '';
   });
+}
+
+// ---------- ESTANTERÍA (cartas ya vistas, ordenadas por votos+comentarios) ----------
+function renderRack(el, specs, { printable = false } = {}) {
+  if (!el) return;
+  if (typingInside(el)) return;
+
+  el.innerHTML = specs.map(({ seg, upTo }) => {
+    const rv = (S.reveal || {})[seg] || {};
+    const order = rv.order || [];
+    const cards = (S.cards || {})[seg] || {};
+    let shown = order.slice(0, (upTo === Infinity ? order.length : Math.max(0, upTo + 1))).filter(cid => cards[cid]);
+    if (!shown.length) return '';
+    // más reacciones/comentarios primero (empate: orden de revelado)
+    shown = shown.map((cid, idx) => ({ cid, idx, score: cardScore(cid) }))
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map(x => x.cid);
+    return `
+    <h3>${SEG_TITLES[seg]} <span class="muted">(${shown.length})</span></h3>
+    <div class="rack-grid">
+      ${shown.map(cid => {
+        const c = cards[cid];
+        let body;
+        if (c.warm) body = `<div class="txt">🎲 <b>${esc(String(c.nota))}/10</b> — ${esc(c.emocion)}</div>`;
+        else if (c.mejora) body = `<div class="txt">${esc(c.mejora)}</div><div class="prop"><b>💡 Propuesta</b>${esc(c.propuesta)}</div>`;
+        else body = `<div class="txt">${c.extra ? '✨ ' : ''}${esc(c.text)}</div>`;
+        return `<div class="rcard ${c.mejora ? 'improve' : ''} ${c.extra ? 'extra' : ''}">${body}${controlsHTML(cid, { printable })}</div>`;
+      }).join('')}
+    </div>`;
+  }).join('');
+  bindCardControls(el);
 }
 
 // ---------- FINAL ----------
@@ -749,7 +942,7 @@ function renderFinished() {
       <p class="muted mt">Este mensaje es solo para ti — nadie más lo ve.</p>
     </div>` : isAdmin() ? `
     <div class="msg-card">
-      <div class="to">¡Gran retro, facilitadora! ⭐</div>
+      <div class="to">¡Gran retro, administradora! ⭐</div>
       <div class="body">Cada persona está viendo ahora su mensaje secreto. Abajo tienes todas las cartas y el resumen para compartir.</div>
       <div class="seal">🎉</div>
     </div>` : ''}
@@ -762,24 +955,24 @@ function renderFinished() {
   const pp = $('#print-pdf');
   if (pp) pp.onclick = () => { location.hash = `#/g/${gid}/resumen`; setTimeout(() => window.print(), 900); };
   dynamicUpdate = () => {
-    renderRack($('#final-rack'), ['r1', 'r1x', 'r2', 'r2x'].map(seg => ({ seg, upTo: Infinity })));
+    renderRack($('#final-rack'), ALL_SEGS.map(seg => ({ seg, upTo: Infinity })));
   };
 }
 
 // ---------- RESUMEN / PDF ----------
 function renderSummary() {
-  const players = seatPlayers();
+  const players = participants();
   const d = new Date(S.meta.createdAt || Date.now());
   app.innerHTML = `
   <div class="screen">
     <div class="print-header">
-      <div class="brand">FLESIP · RETROSPECTIVA</div>
+      <div class="brand">FLESIP · RETROSIP</div>
       <h1 class="title">${esc(S.meta.name)}</h1>
       <p class="subtitle">${d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })} · respuestas 100% anónimas</p>
       <div class="participants">
         ${players.map(p => `<span class="chip-person">${esc(p.animal)} ${esc(p.name)}</span>`).join('')}
       </div>
-      <p class="muted" style="margin-top:6px">Participaron ${players.length} personas + facilitadora. Ninguna respuesta está ligada a una persona.</p>
+      <p class="muted" style="margin-top:6px">Participaron ${players.length} personas + administradora. Ninguna respuesta está ligada a una persona.</p>
     </div>
     <div class="row center no-print" style="margin-bottom:14px">
       <a class="btn ghost" href="#/g/${gid}">← Volver al juego</a>
@@ -788,7 +981,7 @@ function renderSummary() {
     <div class="rack" id="sum-rack"></div>
   </div>`;
   dynamicUpdate = () => {
-    renderRack($('#sum-rack'), ['r1', 'r1x', 'r2', 'r2x'].map(seg => ({ seg, upTo: Infinity })), { printable: false });
+    renderRack($('#sum-rack'), ALL_SEGS.map(seg => ({ seg, upTo: Infinity })));
   };
 }
 
@@ -838,6 +1031,5 @@ function fireworks(cv) {
 
 // ---------- cambio de fase ----------
 function setPhase(phase) {
-  const updates = { 'meta/phase': phase, timer: null };
-  update(gref(), updates);
+  update(gref(), { 'meta/phase': phase, timer: null });
 }
