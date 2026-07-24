@@ -82,6 +82,9 @@ function pendingNames(seg) { const d = doneOf(seg); return playerList().filter(p
 // ============================================================
 //  ARRANQUE + ROUTER
 // ============================================================
+// route() usa summaryMode: se declara aquí para que exista antes del primer init()
+let summaryMode = false;
+
 window.addEventListener('hashchange', route);
 init();
 
@@ -112,7 +115,6 @@ function route() {
   renderHome();
 }
 
-let summaryMode = false;
 function openGame(g, summary) {
   summaryMode = summary;
   if (gid === g && S) { currentViewKey = ''; render(); return; }

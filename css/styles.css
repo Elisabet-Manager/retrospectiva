@@ -154,7 +154,7 @@ textarea { resize: vertical; min-height: 88px; }
 @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.07); } }
 
 /* ---------- mesa ---------- */
-.table-wrap { position: relative; width: min(92vw, 780px); height: min(70vw, 520px); margin: 8px auto; }
+.table-wrap { position: relative; width: min(92vw, 780px); height: min(70vw, 520px); margin: 8px auto 84px; }
 .table-oval {
   position: absolute; inset: 12% 8%; border-radius: 50%;
   background: linear-gradient(145deg, #33479f, var(--flesip));
