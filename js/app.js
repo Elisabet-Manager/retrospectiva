@@ -142,7 +142,11 @@ function route() {
 
 function openGame(g, summary) {
   summaryMode = summary;
-  if (gid === g && S) { currentViewKey = ''; render(); return; }
+  if (gid === g && S) {
+    me = loadLocal(g); // refresca identidad: puede haber cambiado (p. ej. al entrar con el enlace /k/ de admin)
+    currentViewKey = ''; render();
+    return;
+  }
   closeGame();
   gid = g;
   me = loadLocal(gid);
