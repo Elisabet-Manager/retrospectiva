@@ -214,14 +214,16 @@ textarea { resize: vertical; min-height: 88px; }
 /* ---------- revelado ---------- */
 .reveal-stage { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 100%; max-width: 900px; }
 .flip-zone { perspective: 1200px; min-height: 250px; display: flex; align-items: center; justify-content: center; }
+/* la carta crece con su contenido: las dos caras se apilan en la misma celda de grid */
 .big-card {
-  width: min(88vw, 460px); min-height: 240px; border-radius: 20px; position: relative;
-  transform-style: preserve-3d; transition: transform .8s cubic-bezier(.3,1.2,.3,1);
+  width: min(92vw, 560px); min-height: 240px; border-radius: 20px;
+  display: grid; transform-style: preserve-3d; transition: transform .8s cubic-bezier(.3,1.2,.3,1);
 }
 .big-card.flipped { transform: rotateY(180deg); }
 .big-card .face {
-  position: absolute; inset: 0; border-radius: 20px; backface-visibility: hidden;
+  grid-area: 1 / 1; border-radius: 20px; backface-visibility: hidden;
   display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 26px;
+  min-height: 240px;
 }
 .big-card .back {
   background: linear-gradient(135deg, var(--flesip-light), var(--flesip));
@@ -231,10 +233,15 @@ textarea { resize: vertical; min-height: 88px; }
 .big-card .front {
   background: #fff; transform: rotateY(180deg); box-shadow: 0 18px 40px rgba(41,60,142,.25);
   border: 3px solid var(--flesip-soft); font-size: 18px; font-weight: 700; line-height: 1.5; text-align: center;
-  overflow-y: auto; justify-content: flex-start; gap: 12px;
+  gap: 12px;
+}
+.big-card .front .freetext { white-space: pre-wrap; text-align: left; }
+.review-banner {
+  font-family: 'Fredoka'; font-size: 24px; color: var(--flesip); text-align: center;
+  padding: 18px 10px; animation: fadeUp .45s ease both;
 }
 .card-tag { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--pink); }
-.prop-block { background: var(--flesip-soft); border-radius: 12px; padding: 12px 14px; font-size: 15px; width: 100%; }
+.prop-block { background: var(--flesip-soft); border-radius: 12px; padding: 12px 14px; font-size: 15px; width: 100%; white-space: pre-wrap; text-align: left; }
 .prop-block b { color: var(--flesip); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; display: block; margin-bottom: 4px; }
 
 /* ---------- estantería de cartas reveladas ---------- */
@@ -249,7 +256,7 @@ textarea { resize: vertical; min-height: 88px; }
 .rcard.improve { border-top-color: var(--amber); }
 .rcard.extra { border-top-color: var(--pink); }
 .rcard .txt { font-weight: 700; font-size: 14.5px; line-height: 1.45; white-space: pre-wrap; }
-.rcard .prop { background: #fff7e8; border-radius: 10px; padding: 9px 11px; font-size: 13.5px; }
+.rcard .prop { background: #fff7e8; border-radius: 10px; padding: 9px 11px; font-size: 13.5px; white-space: pre-wrap; }
 .rcard .prop b { color: var(--amber); font-size: 11px; text-transform: uppercase; display: block; }
 .react-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: auto; }
 .react-btn {
@@ -280,7 +287,7 @@ textarea { resize: vertical; min-height: 88px; }
 .score-big span { font-size: 22px; color: var(--muted); }
 
 /* bloque naranja "a mejorar" en la carta grande */
-.mej-block { background: #fff3e0; border-radius: 12px; padding: 12px 14px; font-size: 15px; width: 100%; }
+.mej-block { background: #fff3e0; border-radius: 12px; padding: 12px 14px; font-size: 15px; width: 100%; white-space: pre-wrap; text-align: left; }
 .mej-block b { color: var(--amber); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; display: block; margin-bottom: 4px; }
 
 /* carta actual en el atril (votos + comentarios bajo la carta grande) */

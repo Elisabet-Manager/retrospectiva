@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=3';
+import { firebaseConfig } from './firebase-config.js?v=4';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -53,6 +53,8 @@ const app = $('#app');
 // ---------- utilidades ----------
 const rand = (n = 10) => Array.from(crypto.getRandomValues(new Uint8Array(n))).map(b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// texto de los jugadores: conserva saltos de línea (máx. 2 seguidos), sin permitir HTML
+const fmt = s => esc(String(s ?? '').trim().replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n'));
 const shuffle = a => { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; };
 
 function toast(msg) {
@@ -615,24 +617,24 @@ function renderWrite(seg) {
         ${Array.from({ length: 10 }, (_, i) => `<button class="score-btn ${prev.nota === i + 1 ? 'sel' : ''}" data-n="${i + 1}">${i + 1}</button>`).join('')}
       </div>
       <label class="field mt">¿Estás emocionado por jugar a ¡Retrosip!? <span class="req-hint">* obligatorio</span>
-        <textarea id="a1" placeholder="Cuéntanos…">${esc(prev.emocion || '')}</textarea>
+        <textarea id="a1" maxlength="1000" placeholder="Cuéntanos…">${esc(prev.emocion || '')}</textarea>
       </label>`;
   } else if (two) {
     inner = `
       <h2 class="q-title">¿En qué podemos mejorar? 🚀</h2>
       <p class="q-sub">Una cosa a mejorar + tu propuesta de mejora</p>
       <label class="field mt">¿Qué se puede mejorar? <span class="req-hint">* obligatorio</span>
-        <textarea id="a1" placeholder="Escribe una cosa que se puede mejorar…">${esc(prev.mejora || '')}</textarea>
+        <textarea id="a1" maxlength="1000" placeholder="Escribe una cosa que se puede mejorar…">${esc(prev.mejora || '')}</textarea>
       </label>
       <label class="field mt">¿Cuál es tu propuesta de mejora? <span class="req-hint">* obligatorio</span>
-        <textarea id="a2" placeholder="¿Cómo lo mejorarías tú?">${esc(prev.propuesta || '')}</textarea>
+        <textarea id="a2" maxlength="1000" placeholder="¿Cómo lo mejorarías tú?">${esc(prev.propuesta || '')}</textarea>
       </label>`;
   } else {
     inner = `
       <h2 class="q-title">¿Qué hicimos bien? 🥳</h2>
       <p class="q-sub">Escribe una cosa que consideras que se hizo bien</p>
       <label class="field mt">Tu respuesta <span class="req-hint">* obligatorio</span>
-        <textarea id="a1" placeholder="Escribe una cosa que se hizo bien…">${esc(prev.text || '')}</textarea>
+        <textarea id="a1" maxlength="1000" placeholder="Escribe una cosa que se hizo bien…">${esc(prev.text || '')}</textarea>
       </label>`;
   }
 
@@ -703,7 +705,7 @@ function renderExtra(segx) {
       </div>
       <div id="extra-form" style="display:none;text-align:left">
         <label class="field mt">Tu comentario <span class="req-hint">* obligatorio</span>
-          <textarea id="extra-txt" placeholder="Cuenta, cuenta…"></textarea>
+          <textarea id="extra-txt" maxlength="1000" placeholder="Cuenta, cuenta…"></textarea>
         </label>
         <div class="row center mt"><button class="btn" id="extra-send">🂠 Enviar carta nueva</button></div>
       </div>
@@ -743,6 +745,7 @@ function startReveal(seg) {
   update(gref(), {
     ['reveal/' + seg]: { order: ids, i: -1, shuffledAt: Date.now() },
     'meta/phase': 'reveal_' + seg,
+    timer: null, // el cronómetro es solo para escribir: al revelar, fuera
   });
 }
 
@@ -796,11 +799,17 @@ function renderReveal(seg) {
       setTimeout(() => { if (dynamicUpdate) dynamicUpdate(); }, SHUFFLE_MS + 100);
     }
 
-    // carta grande actual
+    // carta grande actual (si i llega a order.length estamos en "repaso final" de la ronda)
+    const review = rv.i >= order.length && order.length > 0;
     const fz = $('#flip-zone');
     const cc = $('#current-controls');
     const currentCid = (rv.i >= 0 && rv.i < order.length) ? order[rv.i] : null;
-    if (!stillShuffling && currentCid) {
+    if (review) {
+      fz.innerHTML = `<div class="review-banner">🎉 ¡Ronda al completo! Repasad, votad y comentad las cartas 👇</div>`;
+      fz.style.minHeight = '0';
+      cc.innerHTML = '';
+      lastShownI = null;
+    } else if (!stillShuffling && currentCid) {
       if (lastShownI !== rv.i) {
         lastShownI = rv.i;
         fz.innerHTML = `<div class="big-card" id="bigcard">
@@ -823,20 +832,22 @@ function renderReveal(seg) {
     // acciones de la admin
     const ra = $('#reveal-actions');
     if (isAdmin() && !stillShuffling) {
-      const done = rv.i >= order.length - 1;
       let btn;
       if (rv.i === -1) btn = `<button class="btn big green" id="flip-next">👀 ¡Dar la vuelta a la primera carta!</button>`;
-      else if (!done) btn = `<button class="btn big" id="flip-next">👉 Siguiente carta (${rv.i + 1}/${order.length})</button>`;
+      else if (rv.i < order.length - 1) btn = `<button class="btn big" id="flip-next">👉 Siguiente carta (${rv.i + 1}/${order.length})</button>`;
+      else if (!review) btn = `<button class="btn big" id="flip-next">✅ Finalizar ronda y ver todas las cartas</button>`;
       else btn = `<button class="btn big green" id="phase-next">${nextPhaseLabel(seg)}</button>`;
       ra.innerHTML = `<div class="row center mt">${btn}</div>`;
       const fn = $('#flip-next'); if (fn) fn.onclick = () => set(gref(`reveal/${seg}/i`), rv.i + 1);
       const pn = $('#phase-next'); if (pn) pn.onclick = () => setPhase(nextPhaseAfterReveal(seg));
     } else if (!isAdmin()) {
-      ra.innerHTML = `<p class="muted" style="text-align:center">La administradora va descubriendo las cartas… 🍿</p>`;
+      ra.innerHTML = review
+        ? `<p class="muted" style="text-align:center">Cuando terminéis de comentar, la administradora abre lo siguiente 🍿</p>`
+        : `<p class="muted" style="text-align:center">La administradora va descubriendo las cartas… 🍿</p>`;
     }
 
-    // estantería: solo las YA pasadas (la actual vive arriba), ordenadas por reacciones+comentarios
-    renderRack($('#rack'), [{ seg, upTo: rv.i - 1 }]);
+    // estantería: las ya pasadas (la actual vive arriba); en el repaso final, todas
+    renderRack($('#rack'), [{ seg, upTo: review ? Infinity : rv.i - 1 }]);
   };
 }
 
@@ -845,12 +856,12 @@ function bigCardInner(c, seg) {
   if (c.warm) return `
     <span class="card-tag">🎲 Ronda de prueba</span>
     <div class="score-big">${esc(String(c.nota))}<span>/10</span></div>
-    <div>${esc(c.emocion)}</div>`;
+    <div class="freetext">${fmt(c.emocion)}</div>`;
   if (c.mejora) return `
     <span class="card-tag">A mejorar</span>
-    <div class="mej-block"><b>🔧 A mejorar</b>${esc(c.mejora)}</div>
-    <div class="prop-block"><b>💡 Propuesta</b>${esc(c.propuesta)}</div>`;
-  return `<span class="card-tag">${c.extra ? '✨ Comentario extra' : (seg === 'r1' ? 'Se hizo bien' : 'Carta')}</span><div>${esc(c.text)}</div>`;
+    <div class="mej-block"><b>🔧 A mejorar</b>${fmt(c.mejora)}</div>
+    <div class="prop-block"><b>💡 Propuesta</b>${fmt(c.propuesta)}</div>`;
+  return `<span class="card-tag">${c.extra ? '✨ Comentario extra' : (seg === 'r1' ? 'Se hizo bien' : 'Carta')}</span><div class="freetext">${fmt(c.text)}</div>`;
 }
 
 // ---------- votos + comentarios de una carta ----------
@@ -917,9 +928,9 @@ function renderRack(el, specs, { printable = false } = {}) {
       ${shown.map(cid => {
         const c = cards[cid];
         let body;
-        if (c.warm) body = `<div class="txt">🎲 <b>${esc(String(c.nota))}/10</b> — ${esc(c.emocion)}</div>`;
-        else if (c.mejora) body = `<div class="txt">${esc(c.mejora)}</div><div class="prop"><b>💡 Propuesta</b>${esc(c.propuesta)}</div>`;
-        else body = `<div class="txt">${c.extra ? '✨ ' : ''}${esc(c.text)}</div>`;
+        if (c.warm) body = `<div class="txt">🎲 <b>${esc(String(c.nota))}/10</b> — ${fmt(c.emocion)}</div>`;
+        else if (c.mejora) body = `<div class="txt">${fmt(c.mejora)}</div><div class="prop"><b>💡 Propuesta</b>${fmt(c.propuesta)}</div>`;
+        else body = `<div class="txt">${c.extra ? '✨ ' : ''}${fmt(c.text)}</div>`;
         return `<div class="rcard ${c.mejora ? 'improve' : ''} ${c.extra ? 'extra' : ''}">${body}${controlsHTML(cid, { printable })}</div>`;
       }).join('')}
     </div>`;
@@ -941,7 +952,7 @@ function renderFinished() {
     ${inv ? `
     <div class="msg-card">
       <div class="to">Para ti, ${esc(p.animal)} ${esc(p.name)}</div>
-      <div class="body">${esc(inv.message)}</div>
+      <div class="body">${fmt(inv.message)}</div>
       <div class="seal">💌</div>
       <p class="muted mt">Este mensaje es solo para ti — nadie más lo ve.</p>
     </div>` : isAdmin() ? `
