@@ -244,8 +244,10 @@ textarea { resize: vertical; min-height: 88px; }
   padding: 18px 10px; animation: fadeUp .45s ease both;
 }
 .card-tag { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--pink); }
-.prop-block { background: var(--flesip-soft); border-radius: 12px; padding: 12px 14px; font-size: 15px; width: 100%; white-space: pre-wrap; text-align: left; }
-.prop-block b { color: var(--flesip); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; display: block; margin-bottom: 4px; }
+.prop-block { background: #e3f7ee; border-radius: 12px; padding: 12px 14px; font-size: 15px; width: 100%; white-space: pre-wrap; text-align: left; }
+.prop-block b { color: var(--green); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; display: block; margin-bottom: 4px; }
+.q-label { font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+.q-mini { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 
 /* ---------- estantería de cartas reveladas ---------- */
 .rack { width: 100%; max-width: 1100px; }
@@ -259,8 +261,8 @@ textarea { resize: vertical; min-height: 88px; }
 .rcard.improve { border-top-color: var(--amber); }
 .rcard.extra { border-top-color: var(--pink); }
 .rcard .txt { font-weight: 700; font-size: 14.5px; line-height: 1.45; white-space: pre-wrap; }
-.rcard .prop { background: #fff7e8; border-radius: 10px; padding: 9px 11px; font-size: 13.5px; white-space: pre-wrap; }
-.rcard .prop b { color: var(--amber); font-size: 11px; text-transform: uppercase; display: block; }
+.rcard .prop { background: #e3f7ee; border-radius: 10px; padding: 9px 11px; font-size: 13.5px; white-space: pre-wrap; }
+.rcard .prop b { color: var(--green); font-size: 11px; text-transform: uppercase; display: block; }
 .react-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: auto; }
 .react-btn {
   border: 1.5px solid #e3e7f6; background: #f7f8fd; border-radius: 999px; padding: 4px 10px;
@@ -356,6 +358,22 @@ textarea { resize: vertical; min-height: 88px; }
 .dv-ctl { display: flex; align-items: center; gap: 8px; }
 .dv-ctl .dv-n { font-family: 'Fredoka'; font-size: 20px; font-weight: 700; color: var(--flesip); min-width: 20px; text-align: center; }
 .dv-ctl .icon-btn { font-size: 18px; font-weight: 800; color: var(--flesip); }
+
+/* ---------- destacados de la ronda ---------- */
+.highlights { max-width: 640px; text-align: left; }
+.hl-themes { margin: 10px 0; font-size: 14px; font-weight: 700; }
+.chip-theme {
+  display: inline-block; background: var(--flesip-soft); color: var(--flesip);
+  border-radius: 999px; padding: 4px 12px; margin: 2px; font-size: 13px; font-weight: 800;
+}
+.hl-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 0;
+  border-bottom: 1px dashed #e3e7f6; font-weight: 700; font-size: 14px;
+}
+.hl-row:last-child { border-bottom: none; }
+.hl-row .pts { background: var(--flesip-soft); color: var(--flesip); border-radius: 999px; padding: 3px 10px; font-weight: 800; font-size: 12px; white-space: nowrap; }
+.hl-row .freetext { white-space: pre-wrap; }
+.dv-sub { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 3px; white-space: pre-wrap; }
 
 /* ---------- podio + insignia de puntos ---------- */
 .podium { max-width: 640px; }

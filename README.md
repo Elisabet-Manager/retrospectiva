@@ -8,9 +8,9 @@ Nadie sabe nunca de quién es cada carta.
 ## Cómo funciona
 
 - **La administradora** crea la retro en la página principal: pone nombre,
-  los emails del equipo y un mensaje final secreto para cada persona.
+  los nombres del equipo y un mensaje final secreto para cada persona.
   Obtiene dos enlaces: el suyo de admin y el de jugadores para compartir.
-- **El equipo** entra con el enlace, elige su email, se pone nombre y animalito 🦊.
+- **El equipo** entra con el enlace, elige su nombre y un animalito 🦊.
 - **2 rondas**: "¿Qué hicimos bien?" y "¿En qué podemos mejorar?" (esta con
   propuesta de mejora obligatoria). Entre rondas hay turno de comentarios extra.
 - Cronómetro opcional (1/2/3/5 min) que solo controla la admin.

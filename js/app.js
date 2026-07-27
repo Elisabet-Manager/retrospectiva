@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=6';
+import { firebaseConfig } from './firebase-config.js?v=7';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -20,6 +20,7 @@ const PHASE_LABEL = {
   write_r2: '✍️ Ronda 2 — escribiendo', reveal_r2: '🃏 Ronda 2 — descubriendo',
   extra_r2: '💬 Comentarios extras', reveal_r2x: '✨ Cartas nuevas',
   dotvote: '🎯 Votación final', results: '🏆 Resultados de la votación', finished: '🎆 ¡Retro terminada!',
+  setup: '🛠️ Preparando la retro',
 };
 const SEG_OF_PHASE = {
   write_r0: 'r0', reveal_r0: 'r0',
@@ -242,6 +243,7 @@ function render() {
     currentViewKey = key;
     dynamicUpdate = null;
     if (summaryMode) renderSummary();
+    else if (phase === 'setup') (isAdmin() ? renderSetup() : renderSetupWait());
     else if (!myPlayer()) renderJoin();
     else renderPhase(phase, seg, iDone);
     fxCheck(phase);
@@ -281,56 +283,68 @@ function renderHome() {
       <h1 class="title" style="font-size:38px">¡Retrosip! 🃏</h1>
       <p class="subtitle">Respuestas anónimas, cartas boca abajo y cero vergüenza.</p>
     </div>
-    <div class="panel">
-      <label class="field">Nombre de la retro
-        <input type="text" id="gname" placeholder="Ej: Retro Sprint 18" maxlength="60">
-      </label>
-      <label class="field mt">Personas invitadas <span class="req-hint">· email + mensaje final secreto ✉️</span></label>
-      <p class="muted">El mensaje solo lo verá esa persona al terminar el juego, con los fuegos artificiales 🎆</p>
-      <div id="invites"></div>
-      <div class="row mt"><button class="btn secondary" id="add-invite">➕ Añadir persona</button></div>
-      <p class="muted mt">💡 Tú eres la administradora y presentas el juego sin jugar. Si también quieres jugar, añade tu propio email y entra con el enlace de jugadores desde otra ventana (incógnito) o desde el móvil.</p>
-      <div class="row center mt"><button class="btn big" id="create">🚀 Crear la retro</button></div>
-    </div>
+    <div class="panel" id="form-holder"></div>
   </div>`;
-  const invites = $('#invites');
-  const addRow = () => {
+  buildGameForm($('#form-holder'), {
+    submitLabel: '🚀 Crear la retro',
+    onSave: async ({ name, rows }) => {
+      const adminKey = rand(12);
+      const newRef = push(ref(db, 'games'));
+      const invitesObj = {};
+      rows.forEach(r => { invitesObj[rand(8)] = r; });
+      await set(newRef, {
+        meta: { name, adminKey, phase: 'lobby', createdAt: Date.now() },
+        invites: invitesObj,
+        players: { admin: { name: 'Administradora', animal: '⭐', isAdmin: true, online: true } },
+      });
+      localStorage.setItem('retro_' + newRef.key, JSON.stringify({ pid: 'admin', adminKey }));
+      location.hash = '#/g/' + newRef.key;
+      setTimeout(() => toast('¡Retro creada! Copia el enlace de jugadores 👇'), 600);
+    },
+  });
+}
+
+// formulario compartido: crear retro nueva (home) y "nueva retro desde cero" (setup)
+function buildGameForm(holder, { submitLabel, initialName = '', initialInvites = [], onSave }) {
+  holder.innerHTML = `
+    <label class="field">Nombre de la retro
+      <input type="text" id="gname" placeholder="Ej: Retro Sprint 18" maxlength="60" value="${esc(initialName)}">
+    </label>
+    <label class="field mt">Personas invitadas <span class="req-hint">· nombre + mensaje final secreto ✉️</span></label>
+    <p class="muted">El mensaje solo lo verá esa persona al terminar el juego, con los fuegos artificiales 🎆</p>
+    <div id="invites"></div>
+    <div class="row mt"><button class="btn secondary" id="add-invite">➕ Añadir persona</button></div>
+    <p class="muted mt">💡 Tú eres la administradora y presentas el juego sin jugar. Si también quieres jugar, añádete a ti misma y entra con el enlace de jugadores desde otra ventana (incógnito) o desde el móvil.</p>
+    <div class="row center mt"><button class="btn big" id="create">${submitLabel}</button></div>`;
+  const invites = $('#invites', holder);
+  const addRow = (val = {}) => {
     const d = document.createElement('div');
     d.className = 'invite-row';
     d.innerHTML = `
       <div class="inner">
-        <input type="email" class="inv-email" placeholder="email@flesip.com">
-        <textarea class="inv-msg" placeholder="Mensaje final secreto para esta persona 💌"></textarea>
+        <input type="text" class="inv-name" maxlength="24" placeholder="Nombre (ej: Ana)" value="${esc(val.name || '')}">
+        <textarea class="inv-msg" placeholder="Mensaje final secreto para esta persona 💌">${esc(val.message || '')}</textarea>
       </div>
       <button class="icon-btn" title="Quitar">🗑️</button>`;
     d.querySelector('.icon-btn').onclick = () => d.remove();
     invites.appendChild(d);
   };
-  addRow(); addRow(); addRow();
-  $('#add-invite').onclick = addRow;
-  $('#create').onclick = async () => {
-    const name = $('#gname').value.trim();
+  if (initialInvites.length) initialInvites.forEach(v => addRow(v));
+  else { addRow(); addRow(); addRow(); }
+  $('#add-invite', holder).onclick = () => addRow();
+  $('#create', holder).onclick = async () => {
+    const name = $('#gname', holder).value.trim();
     if (!name) return toast('Ponle un nombre a la retro 🙂');
     const rows = [...invites.querySelectorAll('.invite-row')].map(r => ({
-      email: r.querySelector('.inv-email').value.trim().toLowerCase(),
+      name: r.querySelector('.inv-name').value.trim(),
       message: r.querySelector('.inv-msg').value.trim(),
-    })).filter(r => r.email);
-    if (!rows.length) return toast('Añade al menos un email');
+    })).filter(r => r.name);
+    if (!rows.length) return toast('Añade al menos una persona');
+    const dup = rows.map(r => r.name.toLowerCase()).filter((n, i, a) => a.indexOf(n) !== i);
+    if (dup.length) return toast('Hay nombres repetidos: ' + [...new Set(dup)].join(', '));
     const missing = rows.filter(r => !r.message);
-    if (missing.length) return toast('Falta el mensaje final de: ' + missing.map(r => r.email).join(', '));
-
-    const adminKey = rand(12);
-    const newRef = push(ref(db, 'games'));
-    const invitesObj = {};
-    rows.forEach(r => { invitesObj[rand(8)] = r; });
-    await set(newRef, {
-      meta: { name, adminKey, phase: 'lobby', createdAt: Date.now() },
-      invites: invitesObj,
-      players: { admin: { name: 'Administradora', animal: '⭐', isAdmin: true, online: true } },
-    });
-    localStorage.setItem('retro_' + newRef.key, JSON.stringify({ pid: 'admin', adminKey }));
-    location.hash = '#/g/' + newRef.key;
-    setTimeout(() => toast('¡Retro creada! Copia el enlace de jugadores 👇'), 600);
+    if (missing.length) return toast('Falta el mensaje final de: ' + missing.map(r => r.name).join(', '));
+    await onSave({ name, rows });
   };
 }
 
@@ -351,7 +365,7 @@ function renderJoin() {
     <div style="text-align:center;margin-bottom:14px">
       <div class="brand">FLESIP · RETROSIP</div>
       <h1 class="title">${esc(S.meta.name)}</h1>
-      <p class="subtitle">¿Quién eres? Elige tu email 👇</p>
+      <p class="subtitle">¿Quién eres? Elige tu nombre 👇</p>
     </div>
     <div class="panel">
       <div class="email-list">
@@ -359,15 +373,12 @@ function renderJoin() {
           const taken = claimed.has(iid);
           const who = taken ? playerList().find(p => p.inviteId === iid) : null;
           return `<button class="email-item" data-iid="${iid}" ${taken ? 'disabled' : ''}>
-            <span>📧</span> ${esc(inv.email)}
-            ${taken ? `<span class="who">ya dentro como ${who ? esc(who.animal + ' ' + who.name) : '…'}</span>` : ''}
+            <span>🙋</span> ${esc(inv.name || inv.email)}
+            ${taken ? `<span class="who">ya en la mesa ${who ? esc(who.animal) : ''}</span>` : ''}
           </button>`;
         }).join('')}
       </div>
       <div id="step2" style="display:none">
-        <label class="field mt">Tu nombre <span class="req-hint">*</span>
-          <input type="text" id="pname" maxlength="24" placeholder="Como quieres que te vean en la mesa">
-        </label>
         <label class="field mt">Elige tu animalito <span class="req-hint">* (los apagados ya tienen dueño)</span></label>
         <div class="animal-grid">
           ${(() => {
@@ -386,7 +397,6 @@ function renderJoin() {
     app.querySelectorAll('.email-item').forEach(x => x.style.borderColor = '');
     b.style.borderColor = 'var(--flesip-light)';
     $('#step2').style.display = 'block';
-    $('#pname').focus();
   });
   app.querySelectorAll('.animal-btn').forEach(b => b.onclick = () => {
     chosenAnimal = b.dataset.a;
@@ -394,13 +404,14 @@ function renderJoin() {
     b.classList.add('sel');
   });
   $('#join').onclick = async () => {
-    const name = $('#pname').value.trim();
-    if (!chosenInvite) return toast('Elige tu email');
-    if (!name) return toast('Escribe tu nombre');
+    if (!chosenInvite) return toast('Elige tu nombre');
+    const inv = (S.invites || {})[chosenInvite];
+    const name = inv ? (inv.name || inv.email) : '';
+    if (!name) return toast('Elige tu nombre');
     if (!chosenAnimal) return toast('¡Elige un animalito! 🐾');
     const snap = await get(gref('players'));
     const others = Object.values(snap.val() || {});
-    if (others.some(p => p.inviteId === chosenInvite)) { toast('Vaya, alguien acaba de coger ese email 😅'); currentViewKey = ''; render(); return; }
+    if (others.some(p => p.inviteId === chosenInvite)) { toast('Vaya, alguien acaba de entrar con ese nombre 😅'); currentViewKey = ''; render(); return; }
     if (others.some(p => p.animal === chosenAnimal)) { toast('¡Ups! Alguien acaba de elegir ese animalito, escoge otro 🐾'); currentViewKey = ''; render(); return; }
     const pref = push(gref('players'));
     await set(pref, { inviteId: chosenInvite, name, animal: chosenAnimal, online: true, joinedAt: Date.now() });
@@ -454,7 +465,8 @@ function adminControlsHTML({ withTimer = true } = {}) {
     </div>` : ''}
     <div class="row center" style="margin-top:8px">
       ${seg ? `<button class="btn small ghost" id="reset-round">↺ Reiniciar esta ronda</button>` : ''}
-      <button class="btn small ghost" id="reset-game">🗑️ Reiniciar el juego entero</button>
+      <button class="btn small ghost" id="reset-game">🗑️ Reiniciar el juego (mismas personas)</button>
+      <button class="btn small ghost" id="reset-all">🧨 Nueva retro desde cero</button>
     </div>
   </div>`;
 }
@@ -478,10 +490,59 @@ function bindAdminControls(root = app) {
   };
   const rg = root.querySelector('#reset-game');
   if (rg) rg.onclick = () => {
-    if (!confirm('¿Reiniciar el juego ENTERO? Se borran todas las cartas, votos y comentarios (los jugadores se mantienen).')) return;
+    if (!confirm('¿Reiniciar el juego? Se borran todas las cartas, votos y comentarios, pero las personas siguen en la mesa.')) return;
     update(gref(), { cards: null, done: null, reveal: null, reactions: null, comments: null, metoo: null, dotvotes: null, timer: null, 'meta/phase': 'lobby' });
     toast('Juego reiniciado 🗑️');
   };
+  const ra = root.querySelector('#reset-all');
+  if (ra) ra.onclick = () => {
+    if (!confirm('¿Empezar una retro NUEVA desde cero? Se borra TODO (nombre, personas, cartas, votos…) y volverás a la pantalla de preparación. Los enlaces seguirán siendo los mismos.')) return;
+    update(gref(), {
+      cards: null, done: null, reveal: null, reactions: null, comments: null,
+      metoo: null, dotvotes: null, timer: null, invites: null, players: null,
+      'meta/phase': 'setup',
+    });
+    toast('A preparar la retro nueva 🧨');
+  };
+}
+
+// ---------- SETUP: nueva retro desde cero (mismos enlaces) ----------
+function renderSetup() {
+  app.innerHTML = `
+  <div class="screen">
+    <div style="text-align:center;margin-bottom:14px">
+      <div class="brand">FLESIP · RETROSIP</div>
+      <h1 class="title">Nueva retro 🛠️</h1>
+      <p class="subtitle">Prepara el nombre y las personas — los enlaces no cambian.</p>
+    </div>
+    <div class="panel" id="form-holder"></div>
+  </div>`;
+  buildGameForm($('#form-holder'), {
+    submitLabel: '🚀 ¡Lista!',
+    initialName: S.meta.name || '',
+    onSave: async ({ name, rows }) => {
+      const invitesObj = {};
+      rows.forEach(r => { invitesObj[rand(8)] = r; });
+      await update(gref(), {
+        'meta/name': name,
+        'meta/createdAt': Date.now(),
+        invites: invitesObj,
+        players: { admin: { name: 'Administradora', animal: '⭐', isAdmin: true, online: true } },
+        'meta/phase': 'lobby',
+      });
+      toast('¡Retro nueva lista! 🎉');
+    },
+  });
+  dynamicUpdate = () => {};
+}
+function renderSetupWait() {
+  app.innerHTML = `
+  <div class="screen"><div class="panel" style="text-align:center;margin-top:40px">
+    <div style="font-size:52px">🛠️</div>
+    <h1 class="title">Preparando una retro nueva…</h1>
+    <p class="subtitle">La administradora está montando la mesa. En nada podréis entrar 🍿</p>
+  </div></div>`;
+  dynamicUpdate = () => {};
 }
 
 // ---------- cronómetro (chip visible para todos) ----------
@@ -641,8 +702,8 @@ function addPersonHTML() {
   return `
   <details class="panel mt" style="text-align:left">
     <summary style="cursor:pointer;font-weight:800;color:var(--flesip)">➕ Añadir persona a la partida</summary>
-    <label class="field mt">Email
-      <input type="email" id="np-email" placeholder="email@flesip.com">
+    <label class="field mt">Nombre
+      <input type="text" id="np-email" maxlength="24" placeholder="Nombre (ej: Ana)">
     </label>
     <label class="field mt">Mensaje final secreto 💌
       <textarea id="np-msg" placeholder="Se le mostrará al terminar el juego"></textarea>
@@ -654,12 +715,14 @@ function bindAddPerson() {
   const b = $('#np-add');
   if (!b) return;
   b.onclick = async () => {
-    const email = $('#np-email').value.trim().toLowerCase();
+    const name = $('#np-email').value.trim();
     const message = $('#np-msg').value.trim();
-    if (!email) return toast('Escribe el email');
+    if (!name) return toast('Escribe el nombre');
     if (!message) return toast('Escribe también su mensaje final secreto 💌');
-    await set(gref('invites/' + rand(8)), { email, message });
-    toast(`${email} añadido — ya puede entrar con el enlace 🎉`);
+    const dup = Object.values(S.invites || {}).some(i => (i.name || i.email || '').toLowerCase() === name.toLowerCase());
+    if (dup) return toast('Ya hay una persona con ese nombre 🙃');
+    await set(gref('invites/' + rand(8)), { name, message });
+    toast(`${name} ya puede entrar con el enlace 🎉`);
   };
 }
 
@@ -811,11 +874,11 @@ function renderDotVote() {
     ${topbarHTML()}
     <div class="panel" style="max-width:640px">
       <h2 class="q-title">🎯 Votación final</h2>
-      <p class="q-sub">Reparte tus <b>${DOT_POINTS} puntos</b> entre las mejoras más importantes para ti (puedes acumularlos en una). Anónimo, como todo.</p>
+      <p class="q-sub">Reparte tus <b>${DOT_POINTS} puntos</b> entre las propuestas de mejora más importantes para ti (puedes acumularlos en una). Anónimo, como todo.</p>
       <div id="dv-list">
         ${cards.map(c => `
         <div class="dv-item" data-cid="${c.cid}">
-          <div class="dv-txt">${fmt(c.mejora)}</div>
+          <div class="dv-txt">${fmt(c.propuesta || c.text)}${c.mejora ? `<div class="dv-sub">sobre: ${fmt(c.mejora)}</div>` : ''}</div>
           <div class="dv-ctl">
             <button class="icon-btn dv-minus">−</button>
             <span class="dv-n">0</span>
@@ -860,7 +923,6 @@ function renderDotWait() {
     <div class="panel" style="max-width:560px;text-align:center">
       <h2 class="q-title">🎯 Votación final</h2>
       <p class="q-sub" id="dv-progress"></p>
-      <p class="muted mt">Los resultados se descubren con los fuegos artificiales 🎆</p>
       <div id="dv-admin" class="row center mt"></div>
     </div>
     ${adminControlsHTML({ withTimer: true })}
@@ -975,7 +1037,8 @@ function renderReveal(seg) {
     const cc = $('#current-controls');
     const currentCid = (rv.i >= 0 && rv.i < order.length) ? order[rv.i] : null;
     if (review) {
-      fz.innerHTML = `<div class="review-banner">🎉 ¡Ronda al completo! Repasad, votad y comentad las cartas 👇</div>`;
+      fz.innerHTML = `<div class="review-banner">🎉 ¡Ronda al completo! Repasad y comentad las cartas 👇</div>`
+        + ((seg === 'r1' || seg === 'r2') ? `<div id="highlights">${highlightsHTML(seg)}</div>` : '');
       fz.style.minHeight = '0';
       cc.innerHTML = '';
       $('#reader-zone').innerHTML = '';
@@ -1072,6 +1135,41 @@ function renderReader(rv, seg) {
   }
 }
 
+// resumen de la ronda: temas repetidos + cartas con más interacciones
+const STOPWORDS = new Set(('que de la el los las un una unos unas y o u en a al del se nos con para por como mas pero sus su lo es son esta estan estamos ser han hay este esta estos estas eso esa esos esas cuando donde muy sin sobre entre hasta desde porque ya le les me mi tu te ti nuestro nuestra hace hacer haciendo cosas cosa vez veces todo toda todos todas algo alguien poco mucho mucha muchos muchas falta creo pienso siento sigue siga tiene tienen tenemos puede pueden podemos deberia deberiamos seria bien mal mejor peor mejorar propuesta tambien').split(' '));
+function highlightsHTML(seg) {
+  const cards = cardsOf(seg);
+  if (cards.length < 2) return '';
+  const textOf = c => [c.text, c.mejora, c.propuesta, c.emocion].filter(Boolean).join(' ');
+  // temas que aparecen en 2+ cartas distintas
+  const docFreq = {};
+  const display = {}; // forma original (con tildes) para mostrar
+  cards.forEach(c => {
+    const seen = new Set();
+    for (const orig of (textOf(c).toLowerCase().match(/[a-záéíóúüñ]{4,}/g) || [])) {
+      const w = orig.normalize('NFD').replace(/[̀-ͯ]/g, '');
+      if (STOPWORDS.has(w) || seen.has(w)) continue;
+      seen.add(w);
+      docFreq[w] = (docFreq[w] || 0) + 1;
+      if (!display[w]) display[w] = orig;
+    }
+  });
+  const themes = Object.entries(docFreq).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  // cartas con más reacciones/comentarios/yo-también
+  const top = cards.map(c => ({ c, s: cardScore(c.cid) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 3);
+  if (!themes.length && !top.length) return '';
+  return `
+  <div class="panel highlights mt">
+    <h3 style="color:var(--flesip)">✨ Lo más destacado de la ronda</h3>
+    ${themes.length ? `<p class="hl-themes">🔁 Se repite en varias cartas: ${themes.map(([w, n]) => `<span class="chip-theme">${esc(display[w] || w)} <b>×${n}</b></span>`).join(' ')}</p>` : ''}
+    ${top.map(({ c, s }) => `
+    <div class="hl-row">⭐
+      <div class="freetext" style="flex:1">${fmt((c.mejora || c.text || c.emocion || '').slice(0, 140))}</div>
+      <span class="pts">${s} interacc.</span>
+    </div>`).join('')}
+  </div>`;
+}
+
 // podio con las mejoras más votadas (dot-voting)
 function podiumHTML() {
   const dv = S.dotvotes || {};
@@ -1085,7 +1183,7 @@ function podiumHTML() {
     ${top.map(([cid, n], i) => `
     <div class="podium-row">
       <span class="medal">${medals[i]}</span>
-      <div class="freetext" style="flex:1">${fmt(cards[cid].mejora)}</div>
+      <div class="freetext" style="flex:1">${fmt(cards[cid].propuesta || cards[cid].text)}${cards[cid].mejora ? `<div class="dv-sub">sobre: ${fmt(cards[cid].mejora)}</div>` : ''}</div>
       <span class="pts">${n} pts</span>
     </div>`).join('')}
   </div>`;
@@ -1095,7 +1193,9 @@ function bigCardInner(c, seg) {
   if (!c) return '';
   if (c.warm) return `
     <span class="card-tag">🎲 Ronda de prueba</span>
+    <div class="q-label">¿Cómo estás hoy?</div>
     <div class="score-big">${esc(String(c.nota))}<span>/10</span></div>
+    <div class="q-label">¿Estás emocionado por jugar a ¡Retrosip!?</div>
     <div class="freetext">${fmt(c.emocion)}</div>`;
   if (c.mejora) return `
     <span class="card-tag">A mejorar</span>
@@ -1178,7 +1278,7 @@ function renderRack(el, specs, { printable = false } = {}) {
       ${shown.map(cid => {
         const c = cards[cid];
         let body;
-        if (c.warm) body = `<div class="txt">🎲 <b>${esc(String(c.nota))}/10</b> — ${fmt(c.emocion)}</div>`;
+        if (c.warm) body = `<div class="txt"><span class="q-mini">¿Cómo estás hoy?</span> <b>${esc(String(c.nota))}/10</b><br><span class="q-mini">¿Emocionado por jugar?</span> ${fmt(c.emocion)}</div>`;
         else if (c.mejora) body = `<div class="txt">${fmt(c.mejora)}</div><div class="prop"><b>💡 Propuesta</b>${fmt(c.propuesta)}</div>`;
         else body = `<div class="txt">${c.extra ? '✨ ' : ''}${fmt(c.text)}</div>`;
         const pts = dotPoints(cid);
