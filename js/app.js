@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=11';
+import { firebaseConfig } from './firebase-config.js?v=12';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -1161,31 +1161,98 @@ function renderReader(rv, seg) {
 
 // resumen de la ronda: temas repetidos + cartas con más interacciones
 const STOPWORDS = new Set(('que de la el los las un una unos unas y o u en a al del se nos con para por como mas pero sus su lo es son esta estan estamos ser han hay este esta estos estas eso esa esos esas cuando donde muy sin sobre entre hasta desde porque ya le les me mi tu te ti nuestro nuestra hace hacer haciendo cosas cosa vez veces todo toda todos todas algo alguien poco mucho mucha muchos muchas falta creo pienso siento sigue siga tiene tienen tenemos puede pueden podemos deberia deberiamos seria bien mal mejor peor mejorar propuesta tambien').split(' '));
-function highlightsHTML(seg) {
+// diccionario de temas: agrupa palabras que hablan de lo mismo
+const THEME_DICT = {
+  'Comunicación': ['comunicacion','comunicar','comunicamos','comunicado','hablar','hablado','hablamos','hablando','hablemos','avisar','aviso','avisos','avisamos','informar','informacion','enterado','enterarme','conversar','dialogo','contarnos','decirnos','silencio'],
+  'Coordinación y organización': ['coordinacion','coordinar','coordinarnos','organizacion','organizar','organizamos','planificacion','planificar','planning','pisamos','pisan','solapamos','duplicado'],
+  'Colaboración y apoyo': ['colaboracion','colaborar','apoyo','apoyar','apoyarnos','ayuda','ayudar','ayudarnos','ayudamos','individualismo','solos','compartir','compartimos'],
+  'Revisiones de código': ['revision','revisiones','revisar','review','reviews','aprobar','aprobacion','aprobaciones'],
+  'Despliegues': ['despliegue','despliegues','desplegar','deploy','produccion','release','releases','pipeline'],
+  'Calidad y errores': ['calidad','test','tests','testing','pruebas','bug','bugs','error','errores','fallo','fallos','fallan','falla','romper','rompe','roto'],
+  'Tareas y asignación': ['tarea','tareas','ticket','tickets','jira','asignacion','asignar','asignadas','reparto','sprint','scope'],
+  'Tiempos y plazos': ['plazo','plazos','retraso','retrasos','tarde','deadline','estimacion','estimaciones','estimar','lento','lentos','bloqueo','bloqueos','bloqueado'],
+};
+const TOKEN_TO_THEME = (() => {
+  const m = {};
+  for (const [theme, words] of Object.entries(THEME_DICT)) words.forEach(w => { m[w] = theme; });
+  return m;
+})();
+const normWord = w => w.normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+// analiza las cartas (+ sus comentarios) y agrupa por temas; devuelve los 3 más fuertes
+function analyzeThemes(seg) {
   const cards = cardsOf(seg);
-  if (cards.length < 2) return '';
-  const textOf = c => [c.text, c.mejora, c.propuesta, c.emocion].filter(Boolean).join(' ');
-  // temas que aparecen en 2+ cartas distintas
-  const docFreq = {};
-  const display = {}; // forma original (con tildes) para mostrar
+  if (cards.length < 2) return { clusters: [], cards };
+  const textOf = c => {
+    const comments = Object.values((S.comments || {})[c.cid] || {}).map(m => m.text).join(' ');
+    return [c.text, c.mejora, c.propuesta, c.emocion, comments].filter(Boolean).join(' ');
+  };
+  const clusters = {}; // clave → {label, cardIds:Set, display}
   cards.forEach(c => {
-    const seen = new Set();
     for (const orig of (textOf(c).toLowerCase().match(/[a-záéíóúüñ]{4,}/g) || [])) {
-      const w = orig.normalize('NFD').replace(/[̀-ͯ]/g, '');
-      if (STOPWORDS.has(w) || seen.has(w)) continue;
-      seen.add(w);
-      docFreq[w] = (docFreq[w] || 0) + 1;
-      if (!display[w]) display[w] = orig;
+      const w = normWord(orig);
+      if (STOPWORDS.has(w)) continue;
+      const theme = TOKEN_TO_THEME[w] || TOKEN_TO_THEME[w.replace(/e?s$/, '')];
+      const key = theme || w.replace(/e?s$/, '');
+      if (!clusters[key]) clusters[key] = { label: theme || null, display: orig, cardIds: new Set() };
+      clusters[key].cardIds.add(c.cid);
     }
   });
-  const themes = Object.entries(docFreq).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  // cartas con más reacciones/comentarios/yo-también
+  const byCid = Object.fromEntries(cards.map(c => [c.cid, c]));
+  const list = Object.values(clusters)
+    .filter(cl => cl.cardIds.size >= 2)
+    .map(cl => {
+      const ids = [...cl.cardIds];
+      const inter = ids.reduce((a, cid) => a + cardScore(cid), 0);
+      return { ...cl, ids, inter, score: cl.cardIds.size * 10 + inter + (cl.label ? 5 : 0) };
+    })
+    .sort((a, b) => b.score - a.score);
+  // sin solapes: una carta cuenta para su tema más fuerte
+  const used = new Set();
+  const topClusters = [];
+  for (const cl of list) {
+    const fresh = cl.ids.filter(id => !used.has(id));
+    if (fresh.length < 2) continue;
+    fresh.forEach(id => used.add(id));
+    topClusters.push({ ...cl, ids: fresh });
+    if (topClusters.length === 3) break;
+  }
+  return { clusters: topClusters, cards, byCid };
+}
+
+function highlightsHTML(seg) {
+  const { clusters, cards, byCid } = analyzeThemes(seg);
+  if (!cards || cards.length < 2) return '';
+  const medals = ['🥇', '🥈', '🥉'];
+  if (clusters.length) {
+    return `
+    <div class="panel highlights mt">
+      <h3 style="color:var(--flesip)">🧠 Los temas de la ronda</h3>
+      <p class="muted" style="margin-top:4px">Agrupación automática de cartas y comentarios que hablan de lo mismo.</p>
+      ${clusters.map((cl, i) => {
+        const label = cl.label || (cl.display.charAt(0).toUpperCase() + cl.display.slice(1));
+        const conclusion = seg === 'r1'
+          ? `«${label}» destaca como algo que está funcionando: lo mencionan ${cl.ids.length} cartas${cl.inter ? ` y suma ${cl.inter} interacciones` : ''}.`
+          : `El equipo señala «${label}» como tema a trabajar: aparece en ${cl.ids.length} cartas${cl.inter ? ` y suma ${cl.inter} interacciones` : ''}.`;
+        return `
+        <div class="theme-block">
+          <div class="theme-head">${medals[i]} <b>${esc(label)}</b>
+            <span class="pts">${cl.ids.length} cartas${cl.inter ? ` · ${cl.inter} interacc.` : ''}</span>
+          </div>
+          <p class="theme-conclusion">${esc(conclusion)}</p>
+          <div class="theme-quotes">
+            ${cl.ids.map(cid => { const c = byCid[cid]; return `<div class="warm-answer">🃏 ${fmt(c.mejora || c.text || c.emocion || '')}</div>`; }).join('')}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`;
+  }
+  // sin temas claros: enseña las cartas con más interacciones
   const top = cards.map(c => ({ c, s: cardScore(c.cid) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 3);
-  if (!themes.length && !top.length) return '';
+  if (!top.length) return '';
   return `
   <div class="panel highlights mt">
     <h3 style="color:var(--flesip)">✨ Lo más destacado de la ronda</h3>
-    ${themes.length ? `<p class="hl-themes">🔁 Se repite en varias cartas: ${themes.map(([w, n]) => `<span class="chip-theme">${esc(display[w] || w)} <b>×${n}</b></span>`).join(' ')}</p>` : ''}
     ${top.map(({ c, s }) => `
     <div class="hl-row">⭐
       <div style="flex:1">

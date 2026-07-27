@@ -372,6 +372,15 @@ textarea { resize: vertical; min-height: 88px; }
   animation: fadeUp .4s ease both;
 }
 
+/* ---------- temas de la ronda ---------- */
+.theme-block { margin-top: 14px; padding-top: 10px; border-top: 1px dashed #e3e7f6; }
+.theme-block:first-of-type { border-top: none; }
+.theme-head { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.theme-head .pts { margin-left: auto; background: var(--flesip-soft); color: var(--flesip); border-radius: 999px; padding: 3px 10px; font-weight: 800; font-size: 12px; white-space: nowrap; }
+.theme-conclusion { margin: 6px 0 8px; font-size: 14.5px; font-weight: 700; color: var(--ink); }
+.theme-quotes { display: flex; flex-direction: column; gap: 5px; }
+.theme-quotes .warm-answer { font-weight: 600; font-size: 13px; }
+
 /* ---------- destacados de la ronda ---------- */
 .highlights { max-width: 640px; text-align: left; }
 .hl-themes { margin: 10px 0; font-size: 14px; font-weight: 700; }
