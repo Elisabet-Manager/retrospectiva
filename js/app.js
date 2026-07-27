@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=14';
+import { firebaseConfig } from './firebase-config.js?v=15';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -1463,7 +1463,7 @@ function renderFinished() {
       <div class="body">${fmt(inv.message)}</div>
       <div class="seal">💌</div>
       <p class="muted mt">Este mensaje es solo para ti — nadie más lo ve.</p>
-      <div class="row center mt no-print"><button class="btn secondary" id="mail-admin">💌 Envía un mensaje a la administradora — solo lo verá ella</button></div>
+      <div class="row center mt no-print"><button class="btn secondary mail-cta" id="mail-admin">💌 Envía un mensaje<small>(solo lo verá la administradora)</small></button></div>
     </div>` : isAdmin() ? `
     <div class="msg-card">
       <div class="to">¡Gran retro! ⭐</div>
