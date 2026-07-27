@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=7';
+import { firebaseConfig } from './firebase-config.js?v=8';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -1319,7 +1319,9 @@ function renderFinished() {
       ${isAdmin() ? `<button class="btn" id="print-pdf">⬇️ Descargar PDF</button>` : ''}
     </div>
     <div class="rack mt" id="final-rack"></div>
+    ${adminControlsHTML({ withTimer: false })}
   </div>`;
+  bindAdminControls();
   const pp = $('#print-pdf');
   if (pp) pp.onclick = () => { location.hash = `#/g/${gid}/resumen`; setTimeout(() => window.print(), 900); };
   dynamicUpdate = () => {
