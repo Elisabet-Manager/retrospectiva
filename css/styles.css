@@ -359,6 +359,19 @@ textarea { resize: vertical; min-height: 88px; }
 .dv-ctl .dv-n { font-family: 'Fredoka'; font-size: 20px; font-weight: 700; color: var(--flesip); min-width: 20px; text-align: center; }
 .dv-ctl .icon-btn { font-size: 18px; font-weight: 800; color: var(--flesip); }
 
+/* ---------- resumen de la ronda de prueba ---------- */
+.warm-summary {
+  max-width: 560px; margin: 8px auto 0; text-align: center; align-items: center;
+  border-top: 5px solid var(--pink);
+}
+.warm-summary .q-label { margin-top: 10px; }
+.warm-answers { width: 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.warm-answer {
+  background: var(--flesip-soft); border-radius: 12px 12px 12px 3px; padding: 9px 13px;
+  font-size: 14px; font-weight: 700; text-align: left; white-space: pre-wrap;
+  animation: fadeUp .4s ease both;
+}
+
 /* ---------- destacados de la ronda ---------- */
 .highlights { max-width: 640px; text-align: left; }
 .hl-themes { margin: 10px 0; font-size: 14px; font-weight: 700; }

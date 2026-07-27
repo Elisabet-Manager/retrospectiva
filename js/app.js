@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=8';
+import { firebaseConfig } from './firebase-config.js?v=9';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -973,11 +973,31 @@ function renderResults() {
 // ---------- REVELADO ----------
 function startReveal(seg) {
   const ids = shuffle(cardsOf(seg).map(c => c.cid));
+  // la ronda de prueba no va carta a carta: se muestran todas de golpe (media + respuestas)
+  const i = seg === 'r0' ? ids.length : -1;
   update(gref(), {
-    ['reveal/' + seg]: { order: ids, i: -1, shuffledAt: Date.now() },
+    ['reveal/' + seg]: { order: ids, i, shuffledAt: Date.now() },
     'meta/phase': 'reveal_' + seg,
     timer: null, // el cronómetro es solo para escribir: al revelar, fuera
   });
+}
+
+// atril de la ronda de prueba: media del equipo + todas las respuestas seguidas
+function warmSummaryHTML() {
+  const cards = cardsOf('r0');
+  const notas = cards.map(c => +c.nota).filter(n => n > 0);
+  const media = notas.length ? notas.reduce((a, b) => a + b, 0) / notas.length : 0;
+  const mediaTxt = (Math.round(media * 10) / 10).toString().replace('.', ',');
+  return `
+  <div class="rcard warm-summary">
+    <span class="card-tag">🎲 Ronda de prueba</span>
+    <div class="q-label">¿Cómo estás hoy? · media del equipo (${notas.length} resp.)</div>
+    <div class="score-big">${esc(mediaTxt)}<span>/10</span></div>
+    <div class="q-label">¿Estáis emocionados por jugar a ¡Retrosip!?</div>
+    <div class="warm-answers">
+      ${cards.map(c => `<div class="warm-answer">💬 ${fmt(c.emocion)}</div>`).join('')}
+    </div>
+  </div>`;
 }
 
 function nextPhaseAfterReveal(seg) {
@@ -1037,9 +1057,13 @@ function renderReveal(seg) {
     const cc = $('#current-controls');
     const currentCid = (rv.i >= 0 && rv.i < order.length) ? order[rv.i] : null;
     if (review) {
-      fz.innerHTML = `<div class="review-banner">🎉 ¡Ronda al completo! Repasad y comentad las cartas 👇</div>`
+      fz.innerHTML = (seg === 'r0'
+        ? `<div class="review-banner">🎲 ¡Así llega el equipo hoy! 👇</div>${warmSummaryHTML()}`
+        : `<div class="review-banner">🎉 ¡Ronda al completo! Repasad y comentad las cartas 👇</div>`)
         + ((seg === 'r1' || seg === 'r2') ? `<div id="highlights">${highlightsHTML(seg)}</div>` : '');
       fz.style.minHeight = '0';
+      fz.style.flexDirection = 'column';
+      fz.style.gap = '14px';
       cc.innerHTML = '';
       $('#reader-zone').innerHTML = '';
       lastShownI = null;
