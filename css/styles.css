@@ -387,6 +387,8 @@ textarea { resize: vertical; min-height: 88px; }
 .hl-row .pts { background: var(--flesip-soft); color: var(--flesip); border-radius: 999px; padding: 3px 10px; font-weight: 800; font-size: 12px; white-space: nowrap; }
 .hl-row .freetext { white-space: pre-wrap; }
 .dv-sub { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 3px; white-space: pre-wrap; }
+.hl-prop { background: #e3f7ee; border-radius: 10px; padding: 7px 10px; margin-top: 5px; font-size: 13px; font-weight: 600; white-space: pre-wrap; }
+.hl-prop b { color: var(--green); }
 
 /* ---------- podio + insignia de puntos ---------- */
 .podium { max-width: 640px; }

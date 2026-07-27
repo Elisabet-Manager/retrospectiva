@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=10';
+import { firebaseConfig } from './firebase-config.js?v=11';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -1188,7 +1188,10 @@ function highlightsHTML(seg) {
     ${themes.length ? `<p class="hl-themes">🔁 Se repite en varias cartas: ${themes.map(([w, n]) => `<span class="chip-theme">${esc(display[w] || w)} <b>×${n}</b></span>`).join(' ')}</p>` : ''}
     ${top.map(({ c, s }) => `
     <div class="hl-row">⭐
-      <div class="freetext" style="flex:1">${fmt((c.mejora || c.text || c.emocion || '').slice(0, 140))}</div>
+      <div style="flex:1">
+        <div class="freetext">${fmt(c.mejora || c.text || c.emocion || '')}</div>
+        ${c.propuesta ? `<div class="hl-prop">💡 <b>Propuesta:</b> ${fmt(c.propuesta)}</div>` : ''}
+      </div>
       <span class="pts">${s} interacc.</span>
     </div>`).join('')}
   </div>`;
