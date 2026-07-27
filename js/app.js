@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=9';
+import { firebaseConfig } from './firebase-config.js?v=10';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -1133,7 +1133,7 @@ function renderReader(rv, seg) {
   if (!rd || rd.i !== rv.i) { rz.innerHTML = ''; return; }
   const p = (S.players || {})[rd.pid];
   if (!p) { rz.innerHTML = ''; return; }
-  const spinning = Date.now() - rd.at < 1900;
+  const spinning = Date.now() - rd.at < 800;
   if (spinning && readerAnimFor !== rd.at) {
     readerAnimFor = rd.at;
     rz.innerHTML = `<div class="reader-big spin" id="reader-chip">
@@ -1143,7 +1143,7 @@ function renderReader(rv, seg) {
     const ps = participants();
     const iv = setInterval(() => {
       const face = $('#reader-face');
-      if (!face || Date.now() - rd.at >= 1900) {
+      if (!face || Date.now() - rd.at >= 800) {
         clearInterval(iv);
         if (dynamicUpdate) dynamicUpdate();
         return;
