@@ -147,8 +147,38 @@ textarea { resize: vertical; min-height: 88px; }
   background: #fff; border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 800;
   color: var(--flesip); box-shadow: 0 3px 10px rgba(41,60,142,.12);
 }
+.top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.mailbox {
+  position: relative; border: none; background: #fff; border-radius: 50%;
+  width: 44px; height: 44px; font-size: 21px; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(41,60,142,.18); transition: transform .12s;
+}
+.mailbox:hover { transform: scale(1.1); }
+.mail-badge {
+  position: absolute; top: -5px; right: -5px; min-width: 20px; height: 20px;
+  background: var(--pink); color: #fff; border-radius: 999px; font-size: 12px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; padding: 0 5px;
+  border: 2px solid #fff; animation: msgPop .4s cubic-bezier(.2,1.4,.4,1) both;
+}
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 120; background: rgba(30,36,64,.45);
+  display: flex; align-items: center; justify-content: center; padding: 18px;
+  animation: fadeUp .2s ease both;
+}
+.modal-box {
+  position: relative; background: #fff; border-radius: 20px; padding: 26px;
+  width: 100%; max-width: 480px; max-height: 80vh; overflow-y: auto;
+  box-shadow: 0 24px 60px rgba(0,0,0,.3); animation: msgPop .35s cubic-bezier(.2,1.4,.4,1) both;
+}
+.modal-close { position: absolute; top: 12px; right: 12px; }
+.quick-msgs { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
+.mail-item { border-bottom: 1px dashed #e3e7f6; padding: 10px 0; }
+.mail-item:last-child { border-bottom: none; }
+.mail-from { font-weight: 800; font-size: 13px; color: var(--flesip); display: block; margin-bottom: 3px; }
+.mail-item .freetext { white-space: pre-wrap; font-size: 14px; font-weight: 600; }
+
 .timer-chip {
-  margin-left: auto; display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 8px;
   background: var(--ink); color: #fff; border-radius: 999px; padding: 8px 18px;
   font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums;
   box-shadow: 0 4px 14px rgba(0,0,0,.2);

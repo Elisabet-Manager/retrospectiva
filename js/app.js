@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=12';
+import { firebaseConfig } from './firebase-config.js?v=13';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -66,6 +66,16 @@ function toast(msg) {
   t.className = 'toast'; t.textContent = msg;
   $('#toast-zone').appendChild(t);
   setTimeout(() => t.remove(), 3200);
+}
+
+function showModal(html) {
+  const ov = document.createElement('div');
+  ov.className = 'modal-overlay';
+  ov.innerHTML = `<div class="modal-box"><button class="icon-btn modal-close" title="Cerrar">✖</button>${html}</div>`;
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  ov.querySelector('.modal-close').onclick = () => ov.remove();
+  document.body.appendChild(ov);
+  return ov;
 }
 
 // ---------- sonidos ----------
@@ -250,6 +260,7 @@ function render() {
   }
   if (dynamicUpdate) dynamicUpdate();
   checkFloats();
+  updateMailUI();
   tickTimerSetup();
 }
 
@@ -447,8 +458,59 @@ function topbarHTML() {
   <div class="topbar">
     <span class="game-name">🃏 ${esc(S.meta.name)}</span>
     <span class="phase-chip" id="phase-chip">${PHASE_LABEL[S.meta.phase]}</span>
-    <span class="timer-chip" id="timer-chip" style="display:none">⏱️ <span id="timer-txt">0:00</span></span>
+    <span class="top-right">
+      <span class="timer-chip" id="timer-chip" style="display:none">⏱️ <span id="timer-txt">0:00</span></span>
+      ${isAdmin() ? `<button class="mailbox no-print" id="mail-btn" title="Tu buzón de mensajes">✉️<span class="mail-badge" id="mail-badge" style="display:none"></span></button>` : ''}
+    </span>
   </div>`;
+}
+
+// ---------- buzón de la administradora (mensajes CON nombre, no anónimos) ----------
+const QUICK_MSGS = ['¡Muchas gracias! 🙏', '¡Qué divertido! 😄', '¡Me encantó! 💙', '¡Repitamos pronto! 🔁'];
+let prevMailCount = null;
+function updateMailUI() {
+  const btn = $('#mail-btn');
+  const total = Object.keys(S.adminMail || {}).length;
+  if (isAdmin() && btn) {
+    const seen = +(localStorage.getItem('mailseen_' + gid) || 0);
+    const unseen = Math.max(0, total - seen);
+    const badge = $('#mail-badge');
+    badge.style.display = unseen ? 'flex' : 'none';
+    badge.textContent = unseen;
+    btn.onclick = openMailbox;
+    if (prevMailCount !== null && total > prevMailCount) { spawnFloat('💌'); tone(880, 0, .2, 'triangle', .15); }
+  }
+  prevMailCount = total;
+}
+function openMailbox() {
+  const msgs = Object.values(S.adminMail || {}).sort((a, b) => (a.t || 0) - (b.t || 0));
+  showModal(`
+    <h3 style="color:var(--flesip)">📬 Tu buzón (${msgs.length})</h3>
+    ${msgs.length
+      ? msgs.map(m => `<div class="mail-item"><span class="mail-from">${esc(m.animal || '')} ${esc(m.name || '')}</span><div class="freetext">${fmt(m.text)}</div></div>`).join('')
+      : '<p class="muted mt">Aún no hay mensajes…</p>'}`);
+  localStorage.setItem('mailseen_' + gid, String(msgs.length));
+  updateMailUI();
+}
+function openMailComposer() {
+  const ov = showModal(`
+    <h3 style="color:var(--flesip)">💌 Mensaje para la administradora</h3>
+    <p class="muted" style="margin-top:4px">Este mensaje va con tu nombre — no es anónimo.</p>
+    <div class="quick-msgs">${QUICK_MSGS.map((m, i) => `<button class="btn small secondary qm" data-i="${i}">${m}</button>`).join('')}</div>
+    <textarea id="mail-text" maxlength="500" placeholder="…o escribe el tuyo"></textarea>
+    <div class="row center mt"><button class="btn" id="mail-send">Enviar 💌</button></div>`);
+  const send = async text => {
+    const p = myPlayer();
+    await push(gref('adminMail'), { pid: me.pid, name: p.name, animal: p.animal, text, t: Date.now() });
+    ov.remove();
+    toast('¡Mensaje enviado a la administradora! 💌');
+  };
+  ov.querySelectorAll('.qm').forEach(b => b.onclick = () => send(QUICK_MSGS[+b.dataset.i]));
+  ov.querySelector('#mail-send').onclick = () => {
+    const t = ov.querySelector('#mail-text').value.trim();
+    if (!t) return toast('Escribe algo o toca un mensaje rápido 🙂');
+    send(t);
+  };
 }
 
 // ---------- controles del admin (cronómetro + reinicios) ----------
@@ -491,7 +553,7 @@ function bindAdminControls(root = app) {
   const rg = root.querySelector('#reset-game');
   if (rg) rg.onclick = () => {
     if (!confirm('¿Reiniciar el juego? Se borran todas las cartas, votos y comentarios, pero las personas siguen en la mesa.')) return;
-    update(gref(), { cards: null, done: null, reveal: null, reactions: null, comments: null, metoo: null, dotvotes: null, timer: null, 'meta/phase': 'lobby' });
+    update(gref(), { cards: null, done: null, reveal: null, reactions: null, comments: null, metoo: null, dotvotes: null, adminMail: null, timer: null, 'meta/phase': 'lobby' });
     toast('Juego reiniciado 🗑️');
   };
   const ra = root.querySelector('#reset-all');
@@ -499,7 +561,7 @@ function bindAdminControls(root = app) {
     if (!confirm('¿Empezar una retro NUEVA desde cero? Se borra TODO (nombre, personas, cartas, votos…) y volverás a la pantalla de preparación. Los enlaces seguirán siendo los mismos.')) return;
     update(gref(), {
       cards: null, done: null, reveal: null, reactions: null, comments: null,
-      metoo: null, dotvotes: null, timer: null, invites: null, players: null,
+      metoo: null, dotvotes: null, adminMail: null, timer: null, invites: null, players: null,
       'meta/phase': 'setup',
     });
     toast('A preparar la retro nueva 🧨');
@@ -1401,6 +1463,7 @@ function renderFinished() {
       <div class="body">${fmt(inv.message)}</div>
       <div class="seal">💌</div>
       <p class="muted mt">Este mensaje es solo para ti — nadie más lo ve.</p>
+      <div class="row center mt no-print"><button class="btn secondary" id="mail-admin">💌 Responder a la administradora</button></div>
     </div>` : isAdmin() ? `
     <div class="msg-card">
       <div class="to">¡Gran retro! ⭐</div>
@@ -1418,6 +1481,8 @@ function renderFinished() {
   bindAdminControls();
   const pp = $('#print-pdf');
   if (pp) pp.onclick = () => { location.hash = `#/g/${gid}/resumen`; setTimeout(() => window.print(), 900); };
+  const ma = $('#mail-admin');
+  if (ma) ma.onclick = openMailComposer;
   dynamicUpdate = () => {
     renderRack($('#final-rack'), ALL_SEGS.map(seg => ({ seg, upTo: Infinity })));
   };
