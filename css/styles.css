@@ -106,10 +106,22 @@ textarea { resize: vertical; min-height: 88px; }
 @keyframes cardSpin { 0%,100% { transform: rotateY(0); } 50% { transform: rotateY(180deg); } }
 
 /* ---------- setup admin ---------- */
-.invite-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-top: 12px; align-items: start; background: var(--flesip-soft); border-radius: 14px; padding: 14px; }
+.invite-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; margin-top: 12px; align-items: start; background: var(--flesip-soft); border-radius: 14px; padding: 14px; }
+/* quien hoy no juega: se queda en la lista pero apagado */
+.invite-row.off { background: #eef0f5; }
+.invite-row.off .inner { opacity: .5; }
+.invite-row .plays { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; user-select: none; padding-top: 2px; }
+.invite-row .plays input { width: 22px; height: 22px; accent-color: var(--green); cursor: pointer; margin: 0; }
+.invite-row .plays-txt { font-size: 9.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.today-count { background: #fff; color: var(--flesip); border-radius: 999px; padding: 5px 13px; font-weight: 800; font-size: 13px; box-shadow: 0 2px 8px rgba(41,60,142,.12); white-space: nowrap; }
 .invite-row .inner { display: flex; flex-direction: column; gap: 8px; }
 .invite-row input, .invite-row textarea { margin-top: 0; }
-.invite-row textarea { min-height: 60px; }
+/* el mensaje es secreto: va plegado y se abre con el botón 💌 */
+.invite-row textarea { min-height: 76px; font-size: 14px; display: none; }
+.invite-row.open textarea { display: block; }
+.invite-row .row-actions { display: flex; flex-direction: column; gap: 6px; }
+.invite-row .msg-toggle.empty { background: #ffe1ee; box-shadow: 0 0 0 2px var(--pink) inset; }
+.invite-row.open .msg-toggle { background: var(--flesip); color: #fff; }
 .icon-btn { border: none; background: #fff; border-radius: 10px; width: 38px; height: 38px; cursor: pointer; font-size: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
 .icon-btn:hover { transform: scale(1.08); }
 

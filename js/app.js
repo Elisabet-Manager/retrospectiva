@@ -1,10 +1,10 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=16';
+import { firebaseConfig } from './firebase-config.js?v=17';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
-  getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect
+  getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 // ---------- constantes ----------
@@ -37,6 +37,28 @@ const SEG_TITLES = {
   r2: 'Ronda 2 · ¿En qué podemos mejorar?', r2x: 'Extras de la ronda 2',
 };
 const ALL_SEGS = ['r0', 'r1', 'r1x', 'r2', 'r2x'];
+
+// ---------- lista fija del equipo ----------
+// Vive en games/_equipo/roster: las reglas de Firebase solo dejan escribir bajo games/<id>,
+// así que este "id" reservado hace de cajón compartido para la lista de siempre
+// (editable desde el formulario y disponible desde cualquier ordenador).
+const ROSTER_GID = '_equipo';
+const TEAM_SEED = [
+  ['Haidee', '¡Gracias por estar siempre ahí!'],
+  ['Valladares', '¡Gracias por estar SIEMPRE disponible y ser la cabeza más pensante de todo el proyecto! 😉'],
+  ['Cruz', '¡Gracias por tu rapidez y valor! Eres un máquina 😎'],
+  ['Yohangel', '¡Gracias por tu disposición a todo!'],
+  ['Lozada', '¡Gracias por tu humor y alegría!'],
+  ['María', '¡Gracias por hacer TANTO! Eres una máquina 🥳'],
+  ['Rubén', '¡Gracias por comunicar más!'],
+  ['Germán', '¡Gracias por tus ganas de crecer y aportar más!'],
+  ['Brandom', '¡Gracias por siempre estar disponible para más!'],
+  ['Jhonaider', '¡Gracias por conectarte a las reuniones! 😂❤️'],
+  ['Bianca', '¡Gracias por tu creatividad!'],
+  ['Antonio', '¡Gracias por tu disposición!'],
+  ['Jhon', '¡Gracias por tu apoyo!'],
+  ['Mariale', '¡Gracias por tus aporte divertido!'],
+];
 
 // ---------- estado global ----------
 let db = null;
@@ -160,6 +182,25 @@ function loadLocal(g) { try { return JSON.parse(localStorage.getItem('retro_' + 
 const myCardKey = seg => `mycard_${gid}_${seg}`;
 
 const gref = (path = '') => ref(db, `games/${gid}${path ? '/' + path : ''}`);
+const rosterRef = (path = '') => ref(db, `games/${ROSTER_GID}/roster${path ? '/' + path : ''}`);
+const rosterList = obj => Object.entries(obj || {}).map(([rid, r]) => ({ rid, ...r })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+// la primera vez (o al restaurar) se escribe la lista de partida
+async function seedRoster() {
+  const obj = {};
+  TEAM_SEED.forEach(([name, message], i) => { obj['r' + String(i + 1).padStart(2, '0')] = { name, message, active: true, order: i }; });
+  await set(rosterRef(), obj);
+  return rosterList(obj);
+}
+async function loadRoster() {
+  const val = (await get(rosterRef())).val();
+  return (val && Object.keys(val).length) ? rosterList(val) : seedRoster();
+}
+// guarda nombres, mensajes, orden y quién participa: así la lista sigue ahí en la próxima retro
+async function saveRoster(rows) {
+  const obj = {};
+  rows.forEach((r, i) => { obj[r.rid] = { name: r.name, message: r.message, active: !!r.active, order: i }; });
+  await set(rosterRef(), obj);
+}
 const isAdmin = () => !!(me && me.adminKey && S && S.meta && me.adminKey === S.meta.adminKey);
 const iAmPresenter = () => isAdmin() && me.pid === 'admin'; // el admin presenta, no juega
 const myPlayer = () => (S && S.players && me && me.pid) ? S.players[me.pid] : null;
@@ -239,7 +280,8 @@ function openGame(g, summary) {
   me = loadLocal(gid);
   unsubGame = onValue(gref(), snap => {
     S = snap.val();
-    if (!S) { renderNotFound(); return; }
+    // sin meta no es una partida (p. ej. el cajón de la lista del equipo): mejor avisar que romper
+    if (!S || !S.meta) { renderNotFound(); return; }
     render();
   });
   setupPresence();
@@ -334,47 +376,122 @@ function renderHome() {
   });
 }
 
-// formulario compartido: crear retro nueva (home) y "nueva retro desde cero" (setup)
-function buildGameForm(holder, { submitLabel, initialName = '', initialInvites = [], onSave }) {
+// formulario compartido: crear retro nueva (home) y "nueva retro desde cero" (setup).
+// Trabaja sobre la LISTA FIJA del equipo: se edita aquí y se marca quién participa hoy.
+function buildGameForm(holder, { submitLabel, initialName = '', onSave }) {
   holder.innerHTML = `
     <label class="field">Nombre de la retro
       <input type="text" id="gname" placeholder="Ej: Retro Sprint 18" maxlength="60" value="${esc(initialName)}">
     </label>
-    <label class="field mt">Personas invitadas <span class="req-hint">· nombre + mensaje final secreto ✉️</span></label>
-    <p class="muted">El mensaje solo lo verá esa persona al terminar el juego, con los fuegos artificiales 🎆</p>
-    <div id="invites"></div>
-    <div class="row mt"><button class="btn secondary" id="add-invite">➕ Añadir persona</button></div>
+    <div class="row spread mt" style="align-items:center">
+      <label class="field" style="margin:0">Lista del equipo <span class="req-hint">· marca quién participa hoy</span></label>
+      <span class="row" style="gap:6px">
+        <button class="btn small ghost" id="all-on">todos</button>
+        <button class="btn small ghost" id="all-off">ninguno</button>
+        <span class="today-count" id="today-count"></span>
+      </span>
+    </div>
+    <p class="muted">Los nombres y mensajes que cambies aquí quedan guardados para las próximas retros. El mensaje solo lo verá esa persona al terminar el juego, con los fuegos artificiales 🎆</p>
+    <div id="invites"><p class="muted" id="roster-loading">Cargando la lista del equipo… ⏳</p></div>
+    <div class="row mt">
+      <button class="btn secondary" id="add-invite">➕ Añadir persona a la lista</button>
+      <button class="btn ghost" id="reset-roster">↺ Restaurar la lista original</button>
+    </div>
     <p class="muted mt">💡 Tú eres la administradora y presentas el juego sin jugar. Si también quieres jugar, añádete a ti misma y entra con el enlace de jugadores desde otra ventana (incógnito) o desde el móvil.</p>
     <div class="row center mt"><button class="btn big" id="create">${submitLabel}</button></div>`;
   const invites = $('#invites', holder);
-  const addRow = (val = {}) => {
-    const d = document.createElement('div');
-    d.className = 'invite-row';
-    d.innerHTML = `
-      <div class="inner">
-        <input type="text" class="inv-name" maxlength="24" placeholder="Nombre (ej: Ana)" value="${esc(val.name || '')}">
-        <textarea class="inv-msg" placeholder="Mensaje final secreto para esta persona 💌">${esc(val.message || '')}</textarea>
-      </div>
-      <button class="icon-btn" title="Quitar">🗑️</button>`;
-    d.querySelector('.icon-btn').onclick = () => d.remove();
-    invites.appendChild(d);
+
+  const rowsData = () => [...invites.querySelectorAll('.invite-row')].map(r => ({
+    rid: r.dataset.rid,
+    name: r.querySelector('.inv-name').value.trim(),
+    message: r.querySelector('.inv-msg').value.trim(),
+    active: r.querySelector('.inv-on').checked,
+  }));
+  const refreshCount = () => {
+    const all = rowsData().filter(r => r.name);
+    const on = all.filter(r => r.active).length;
+    const chip = $('#today-count', holder);
+    if (chip) chip.textContent = all.length ? `${on} de ${all.length} participan hoy` : '';
   };
-  if (initialInvites.length) initialInvites.forEach(v => addRow(v));
-  else { addRow(); addRow(); addRow(); }
-  $('#add-invite', holder).onclick = () => addRow();
+
+  const addRow = (p = {}) => {
+    const off = p.active === false;
+    const d = document.createElement('div');
+    d.className = 'invite-row' + (off ? ' off' : '');
+    d.dataset.rid = p.rid || 'r' + rand(6);
+    d.innerHTML = `
+      <label class="plays" title="¿Participa en esta retro?">
+        <input type="checkbox" class="inv-on" ${off ? '' : 'checked'}>
+        <span class="plays-txt">hoy juega</span>
+      </label>
+      <div class="inner">
+        <input type="text" class="inv-name" maxlength="24" placeholder="Nombre (ej: Ana)" value="${esc(p.name || '')}">
+        <textarea class="inv-msg" placeholder="Mensaje final secreto para esta persona 💌">${esc(p.message || '')}</textarea>
+      </div>
+      <div class="row-actions">
+        <button class="icon-btn msg-toggle" title="Ver / escribir su mensaje final">💌</button>
+        <button class="icon-btn del-btn" title="Quitar de la lista del equipo">🗑️</button>
+      </div>`;
+    const msg = d.querySelector('.inv-msg'), toggle = d.querySelector('.msg-toggle');
+    // los mensajes van plegados: son secretos y la lista se ve al abrir la web
+    const markEmpty = () => toggle.classList.toggle('empty', !msg.value.trim());
+    toggle.onclick = () => { d.classList.toggle('open'); if (d.classList.contains('open')) msg.focus(); };
+    msg.oninput = markEmpty;
+    markEmpty();
+    if (!p.name) d.classList.add('open'); // persona nueva: el mensaje ya abierto para escribirlo
+    d.querySelector('.inv-on').onchange = e => { d.classList.toggle('off', !e.target.checked); refreshCount(); };
+    d.querySelector('.inv-name').oninput = refreshCount;
+    d.querySelector('.del-btn').onclick = () => {
+      const nm = d.querySelector('.inv-name').value.trim() || 'esta persona';
+      if (!confirm(`¿Quitar a ${nm} de la lista del equipo?\n\nSi es solo que hoy no juega, desmarca «hoy juega» y se queda en la lista.`)) return;
+      d.remove(); refreshCount();
+    };
+    invites.appendChild(d);
+    return d;
+  };
+
+  const paint = list => {
+    invites.innerHTML = '';
+    (list.length ? list : [{}, {}, {}]).forEach(p => addRow(p));
+    refreshCount();
+  };
+  loadRoster().then(paint).catch(() => { paint([]); toast('No he podido cargar la lista guardada 😕'); });
+
+  const markAll = on => {
+    invites.querySelectorAll('.invite-row').forEach(r => {
+      r.querySelector('.inv-on').checked = on;
+      r.classList.toggle('off', !on);
+    });
+    refreshCount();
+  };
+  $('#all-on', holder).onclick = () => markAll(true);
+  $('#all-off', holder).onclick = () => markAll(false);
+  $('#add-invite', holder).onclick = () => { addRow().querySelector('.inv-name').focus(); refreshCount(); };
+  $('#reset-roster', holder).onclick = async () => {
+    if (!confirm('¿Restaurar la lista original del equipo?\n\nSe pierden los cambios de nombres y mensajes que hayas hecho.')) return;
+    paint(await seedRoster());
+    toast('Lista original restaurada ↺');
+  };
+
   $('#create', holder).onclick = async () => {
     const name = $('#gname', holder).value.trim();
     if (!name) return toast('Ponle un nombre a la retro 🙂');
-    const rows = [...invites.querySelectorAll('.invite-row')].map(r => ({
-      name: r.querySelector('.inv-name').value.trim(),
-      message: r.querySelector('.inv-msg').value.trim(),
-    })).filter(r => r.name);
-    if (!rows.length) return toast('Añade al menos una persona');
-    const dup = rows.map(r => r.name.toLowerCase()).filter((n, i, a) => a.indexOf(n) !== i);
+    const all = rowsData().filter(r => r.name);
+    if (!all.length) return toast('Añade al menos una persona');
+    const dup = all.map(r => r.name.toLowerCase()).filter((n, i, a) => a.indexOf(n) !== i);
     if (dup.length) return toast('Hay nombres repetidos: ' + [...new Set(dup)].join(', '));
-    const missing = rows.filter(r => !r.message);
-    if (missing.length) return toast('Falta el mensaje final de: ' + missing.map(r => r.name).join(', '));
-    await onSave({ name, rows });
+    const playing = all.filter(r => r.active);
+    if (!playing.length) return toast('Marca al menos a una persona que participe hoy 🙂');
+    const missing = playing.filter(r => !r.message);
+    if (missing.length) {
+      // se abren los mensajes que faltan para que se vea dónde escribir
+      invites.querySelectorAll('.invite-row').forEach(r => {
+        if (missing.some(m => m.rid === r.dataset.rid)) r.classList.add('open');
+      });
+      return toast('Falta el mensaje final de: ' + missing.map(r => r.name).join(', '));
+    }
+    await saveRoster(all); // la lista fija se queda guardada, con quién participa y quién no
+    await onSave({ name, rows: playing.map(r => ({ name: r.name, message: r.message })) });
   };
 }
 
@@ -870,6 +987,11 @@ function bindAddPerson() {
     const dup = Object.values(S.invites || {}).some(i => (i.name || i.email || '').toLowerCase() === name.toLowerCase());
     if (dup) return toast('Ya hay una persona con ese nombre 🙃');
     await set(gref('invites/' + rand(8)), { name, message });
+    // y se guarda en la lista fija del equipo, para no volver a escribirla la próxima vez
+    const cur = (await get(rosterRef())).val() || {};
+    if (!Object.values(cur).some(r => (r.name || '').toLowerCase() === name.toLowerCase())) {
+      await set(rosterRef('r' + rand(6)), { name, message, active: true, order: Object.keys(cur).length });
+    }
     toast(`${name} ya puede entrar con el enlace 🎉`);
   };
 }
