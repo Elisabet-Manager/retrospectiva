@@ -240,6 +240,23 @@ textarea { resize: vertical; min-height: 88px; }
 .seat.done { opacity: 0; pointer-events: none; }
 .seat.writing .mini-card { animation: wiggle 1s ease infinite; }
 @keyframes wiggle { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+/* votación: quien ya ha votado se queda visible con su ✅ (así se ve quién falta) */
+.seat.voted .mini-card { background: #d1f5e6; border: 2px solid var(--green); color: var(--green); font-size: 20px; }
+.seat.voted .pname { opacity: .7; }
+
+/* mesas grandes (11+): todo un poco más pequeño y con más sitio, para que los nombres no se pisen */
+.table-wrap.crowded { height: min(86vw, 600px); }
+.table-wrap.crowded .seat { width: 84px; margin: -50px 0 0 -42px; gap: 3px; }
+.table-wrap.crowded .seat .mini-card { width: 32px; height: 44px; font-size: 15px; }
+.table-wrap.crowded .seat .avatar { width: 38px; height: 38px; font-size: 20px; }
+.table-wrap.crowded .seat .pname { font-size: 11px; padding: 2px 8px; max-width: 92px; }
+/* 18 personas o más: el asiento se queda en animalito + nombre, si no no caben */
+.table-wrap.packed { height: min(94vw, 640px); }
+.table-wrap.packed .seat { width: 80px; margin: -24px 0 0 -40px; }
+.table-wrap.packed .seat .mini-card { display: none; }
+/* sin cartita a la vista, el estado se marca en el animalito: se mueve quien falta, aro verde quien ya votó */
+.table-wrap.packed .seat.writing .avatar { animation: wiggle 1.4s ease infinite; }
+.table-wrap.packed .seat.voted .avatar { box-shadow: 0 0 0 3px var(--green), 0 4px 12px rgba(0,0,0,.18); }
 
 /* ---------- escritura ---------- */
 .q-title { font-family: 'Fredoka'; font-size: 26px; color: var(--flesip); text-align: center; }
@@ -374,6 +391,7 @@ textarea { resize: vertical; min-height: 88px; }
 }
 .reader-big .reader-face { font-size: 48px; line-height: 1; }
 .reader-big .reader-label { font-family: 'Fredoka'; font-size: 20px; color: var(--flesip); font-weight: 600; }
+.reader-big .reader-turn { display: block; font-family: 'Nunito', sans-serif; font-size: 12px; font-weight: 700; color: var(--muted); }
 .reader-big.spin { animation: pulse .35s ease infinite alternate; }
 .reader-big.spin .reader-face { animation: wiggle .4s ease infinite; }
 .reader-big.done { border: 3px solid var(--flesip-soft); }
@@ -465,16 +483,35 @@ textarea { resize: vertical; min-height: 88px; }
 .msg-card .body { font-size: 17px; line-height: 1.6; font-weight: 600; white-space: pre-wrap; }
 .msg-card .seal { font-size: 34px; margin-top: 14px; }
 
+/* ---------- comentarios de la ronda (al final de la votación) ---------- */
+.rc-block { margin-top: 12px; padding-top: 10px; border-top: 1px dashed #e3e7f6; display: flex; flex-direction: column; gap: 6px; }
+.rc-block:first-of-type { border-top: none; }
+.rc-card { font-weight: 800; font-size: 14px; color: var(--flesip); white-space: pre-wrap; }
+
+/* ---------- ayuda del PDF ---------- */
+.help-list { margin: 10px 0 4px 18px; font-size: 14px; font-weight: 600; line-height: 1.6; }
+.help-list li { margin-bottom: 6px; }
+
 /* ---------- resumen / impresión ---------- */
 .print-header { text-align: center; margin: 10px 0 20px; }
 .participants { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
 .chip-person { background: #fff; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
 
 @media print {
-  body { background: #fff; }
-  .no-print, .topbar, #toast-zone, .btn { display: none !important; }
-  .panel, .rcard { box-shadow: none; border: 1px solid #ddd; break-inside: avoid; }
-  .screen { padding: 0; }
+  @page { size: A4; margin: 12mm; }
+  /* nada de animaciones al imprimir: si no habían acabado, la hoja salía en blanco */
+  * { animation: none !important; transition: none !important; opacity: 1 !important;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { height: auto; background: #fff; overflow: visible; }
+  /* de flex a bloque: así el navegador puede partir el resumen en varias páginas */
+  #app, .screen { display: block !important; min-height: 0 !important; height: auto !important; padding: 0 !important; }
+  .no-print, .topbar, #toast-zone, .btn, .mailbox, .modal-overlay, .comment-form,
+  .bubble-btn, #fx-canvas, .float-emoji, .confetti, #time-banner, .time-flash { display: none !important; }
+  .panel, .rcard { box-shadow: none; border: 1px solid #ddd; }
+  .panel, .rcard, .podium-row, .rc-block, .theme-block, .hl-row { break-inside: avoid; page-break-inside: avoid; }
+  .rack h3 { break-after: avoid; page-break-after: avoid; }
+  .rack-grid { display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pts-badge { position: static; display: inline-block; align-self: flex-start; margin-bottom: 4px; }
 }
 
 @media (max-width: 640px) {
@@ -482,4 +519,13 @@ textarea { resize: vertical; min-height: 88px; }
   :root { --card-w: 58px; --card-h: 82px; }
   .seat { width: 74px; margin: -48px 0 0 -37px; }
   .seat .avatar { width: 38px; height: 38px; font-size: 20px; }
+  /* en el móvil, con mucha gente, la mesa se estira y el asiento se queda en animalito + nombre:
+     la cartita cabía tan justa que los nombres acababan encima de la de al lado */
+  .table-wrap.crowded { height: min(150vw, 620px); }
+  .table-wrap.crowded .seat { width: 72px; margin: -22px 0 0 -36px; }
+  .table-wrap.crowded .seat .mini-card { display: none; }
+  .table-wrap.crowded .seat .avatar { width: 34px; height: 34px; font-size: 18px; }
+  .table-wrap.crowded .seat .pname { font-size: 10.5px; max-width: 74px; }
+  .table-wrap.crowded .seat.writing .avatar { animation: wiggle 1.4s ease infinite; }
+  .table-wrap.crowded .seat.voted .avatar { box-shadow: 0 0 0 3px var(--green), 0 4px 12px rgba(0,0,0,.18); }
 }

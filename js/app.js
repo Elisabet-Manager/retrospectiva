@@ -1,15 +1,15 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=15';
+import { firebaseConfig } from './firebase-config.js?v=16';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
-  getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
+  getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 // ---------- constantes ----------
-// 24 animales para equipos grandes (cada uno solo puede usarlo UNA persona)
-const ANIMALS = ['🦊','🐼','🐸','🦁','🐙','🦄','🐢','🐧','🦜','🐬','🐨','🐝','🐯','🦉','🐹','🦋','🐺','🦝','🐰','🦥','🐳','🦩','🐞','🐴'];
+// 30 animales para equipos grandes (cada uno solo puede usarlo UNA persona)
+const ANIMALS = ['🦊','🐼','🐸','🦁','🐙','🦄','🐢','🐧','🦜','🐬','🐨','🐝','🐯','🦉','🐹','🦋','🐺','🦝','🐰','🦥','🐳','🦩','🐞','🐴','🐷','🐮','🐔','🦅','🦔','🐘'];
 const REACTIONS = ['👍','❤️','👏','💡','🔥'];
 const SHUFFLE_MS = 1300;
 const PHASE_LABEL = {
@@ -30,6 +30,7 @@ const SEG_OF_PHASE = {
 };
 const WRITE_PHASE_OF_SEG = { r0: 'write_r0', r1: 'write_r1', r2: 'write_r2', r1x: 'extra_r1', r2x: 'extra_r2', dv: 'dotvote' };
 const DOT_POINTS = 3;
+const TOP_VOTE = 5; // solo se votan las 5 propuestas más comentadas de la ronda 2
 const SEG_TITLES = {
   r0: 'Ronda de prueba · ¿Cómo estás hoy?',
   r1: 'Ronda 1 · ¿Qué hicimos bien?', r1x: 'Extras de la ronda 1',
@@ -59,7 +60,16 @@ const rand = (n = 10) => Array.from(crypto.getRandomValues(new Uint8Array(n))).m
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // texto de los jugadores: conserva saltos de línea (máx. 2 seguidos), sin permitir HTML
 const fmt = s => esc(String(s ?? '').trim().replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n'));
-const shuffle = a => { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; };
+// baraja de verdad: Fisher-Yates con aleatoriedad criptográfica y, si sale igual que estaba, se vuelve a barajar
+const randInt = n => n > 1 ? crypto.getRandomValues(new Uint32Array(1))[0] % n : 0;
+const pickOne = a => a[randInt(a.length)];
+const shuffleOnce = a => { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = randInt(i + 1); [x[i], x[j]] = [x[j], x[i]]; } return x; };
+const shuffle = a => {
+  if (a.length < 2) return [...a];
+  let x = shuffleOnce(a);
+  for (let t = 0; t < 6 && x.every((v, i) => v === a[i]); t++) x = shuffleOnce(a);
+  return x;
+};
 
 function toast(msg) {
   const t = document.createElement('div');
@@ -157,6 +167,15 @@ const myPlayer = () => (S && S.players && me && me.pid) ? S.players[me.pid] : nu
 function playerList() { return Object.entries(S.players || {}).map(([pid, p]) => ({ pid, ...p })); }
 function participants() { return playerList().filter(p => !p.isAdmin); } // los que juegan (el admin no)
 function cardsOf(seg) { return Object.entries((S.cards || {})[seg] || {}).map(([cid, c]) => ({ cid, ...c })); }
+// cartas en el ORDEN BARAJADO del revelado (nunca en orden de llegada: eso delataría quién escribió cada carta)
+function cardsInRevealOrder(seg) {
+  const cards = (S.cards || {})[seg] || {};
+  const order = ((S.reveal || {})[seg] || {}).order || [];
+  const out = [], seen = new Set();
+  order.forEach(cid => { if (cards[cid] && !seen.has(cid)) { seen.add(cid); out.push({ cid, ...cards[cid] }); } });
+  Object.keys(cards).forEach(cid => { if (!seen.has(cid)) out.push({ cid, ...cards[cid] }); });
+  return out;
+}
 function doneOf(seg) { return (S.done || {})[seg] || {}; }
 function allDone(seg) { const d = doneOf(seg); const ps = participants(); return ps.length > 0 && ps.every(p => d[p.pid]); }
 function pendingNames(seg) { const d = doneOf(seg); return participants().filter(p => !d[p.pid]).map(p => `${p.animal} ${p.name}`); }
@@ -369,7 +388,6 @@ function renderJoin() {
     me.pid = 'admin'; saveLocal();
     return;
   }
-  const claimed = new Set(playerList().map(p => p.inviteId).filter(Boolean));
   const invites = Object.entries(S.invites || {});
   app.innerHTML = `
   <div class="screen">
@@ -379,24 +397,17 @@ function renderJoin() {
       <p class="subtitle">¿Quién eres? Elige tu nombre 👇</p>
     </div>
     <div class="panel">
-      <div class="email-list">
-        ${invites.map(([iid, inv]) => {
-          const taken = claimed.has(iid);
-          const who = taken ? playerList().find(p => p.inviteId === iid) : null;
-          return `<button class="email-item" data-iid="${iid}" ${taken ? 'disabled' : ''}>
-            <span>🙋</span> ${esc(inv.name || inv.email)}
-            ${taken ? `<span class="who">ya en la mesa ${who ? esc(who.animal) : ''}</span>` : ''}
-          </button>`;
-        }).join('')}
+      <div class="email-list" id="who-list">
+        ${invites.map(([iid, inv]) => `<button class="email-item" data-iid="${iid}">
+            <span>🙋</span> ${esc(inv.name || inv.email)}<span class="who"></span>
+          </button>`).join('')}
       </div>
       <div id="step2" style="display:none">
         <label class="field mt">Elige tu animalito <span class="req-hint">* (los apagados ya tienen dueño)</span></label>
-        <div class="animal-grid">
-          ${(() => {
-            const takenAnimals = new Set(playerList().map(p => p.animal));
-            return ANIMALS.map(a => `<button class="animal-btn ${takenAnimals.has(a) ? 'taken' : ''}" data-a="${a}" ${takenAnimals.has(a) ? 'disabled' : ''}>${a}</button>`).join('');
-          })()}
+        <div class="animal-grid" id="animal-grid">
+          ${ANIMALS.map(a => `<button class="animal-btn" data-a="${a}">${a}</button>`).join('')}
         </div>
+        <p class="muted mt" id="animal-note">Cada animalito es de una sola persona: los que ya tienen dueño se apagan solos 🐾</p>
         <div class="row center mt"><button class="btn big" id="join">🎉 ¡Entrar a la mesa!</button></div>
       </div>
     </div>
@@ -414,18 +425,55 @@ function renderJoin() {
     app.querySelectorAll('.animal-btn').forEach(x => x.classList.remove('sel'));
     b.classList.add('sel');
   });
+
+  // la pantalla se actualiza en vivo: en cuanto alguien coge un nombre o un animalito, aquí se apaga
+  dynamicUpdate = () => {
+    const others = playerList();
+    const takenInvites = new Map(others.filter(p => p.inviteId).map(p => [p.inviteId, p]));
+    const takenAnimals = new Set(others.map(p => p.animal));
+    app.querySelectorAll('.email-item').forEach(b => {
+      const who = takenInvites.get(b.dataset.iid);
+      b.disabled = !!who;
+      b.querySelector('.who').textContent = who ? `ya en la mesa ${who.animal || ''}` : '';
+      if (who && chosenInvite === b.dataset.iid) { chosenInvite = null; b.style.borderColor = ''; toast('Alguien acaba de entrar con ese nombre 😅'); }
+    });
+    app.querySelectorAll('.animal-btn').forEach(b => {
+      const taken = takenAnimals.has(b.dataset.a);
+      b.disabled = taken;
+      b.classList.toggle('taken', taken);
+      if (taken && chosenAnimal === b.dataset.a) { chosenAnimal = null; b.classList.remove('sel'); toast('Ese animalito acaba de pillarlo otra persona, elige otro 🐾'); }
+    });
+    const note = $('#animal-note');
+    if (note) {
+      const free = ANIMALS.filter(a => !takenAnimals.has(a)).length;
+      note.textContent = free
+        ? `Cada animalito es de una sola persona: quedan ${free} libres 🐾`
+        : 'No quedan animalitos libres — avisa a la administradora 🙈';
+    }
+  };
+  dynamicUpdate();
+
   $('#join').onclick = async () => {
     if (!chosenInvite) return toast('Elige tu nombre');
     const inv = (S.invites || {})[chosenInvite];
     const name = inv ? (inv.name || inv.email) : '';
     if (!name) return toast('Elige tu nombre');
     if (!chosenAnimal) return toast('¡Elige un animalito! 🐾');
-    const snap = await get(gref('players'));
-    const others = Object.values(snap.val() || {});
-    if (others.some(p => p.inviteId === chosenInvite)) { toast('Vaya, alguien acaba de entrar con ese nombre 😅'); currentViewKey = ''; render(); return; }
-    if (others.some(p => p.animal === chosenAnimal)) { toast('¡Ups! Alguien acaba de elegir ese animalito, escoge otro 🐾'); currentViewKey = ''; render(); return; }
+    // la clave se genera sin escribir nada; la entrada se hace en una transacción para que
+    // dos personas a la vez NO puedan quedarse con el mismo nombre ni con el mismo animalito
     const pref = push(gref('players'));
-    await set(pref, { inviteId: chosenInvite, name, animal: chosenAnimal, online: true, joinedAt: Date.now() });
+    let clash = null;
+    const res = await runTransaction(gref('players'), cur => {
+      const list = Object.values(cur || {});
+      if (list.some(p => p.inviteId === chosenInvite)) { clash = 'name'; return; }
+      if (list.some(p => p.animal === chosenAnimal)) { clash = 'animal'; return; }
+      return { ...(cur || {}), [pref.key]: { inviteId: chosenInvite, name, animal: chosenAnimal, online: true, joinedAt: Date.now() } };
+    });
+    if (!res.committed) {
+      toast(clash === 'animal' ? '¡Ups! Alguien acaba de elegir ese animalito, escoge otro 🐾' : 'Vaya, alguien acaba de entrar con ese nombre 😅');
+      if (dynamicUpdate) dynamicUpdate();
+      return;
+    }
     me.pid = pref.key; saveLocal();
     setupPresence();
     currentViewKey = ''; render();
@@ -553,7 +601,7 @@ function bindAdminControls(root = app) {
   const rg = root.querySelector('#reset-game');
   if (rg) rg.onclick = () => {
     if (!confirm('¿Reiniciar el juego? Se borran todas las cartas, votos y comentarios, pero las personas siguen en la mesa.')) return;
-    update(gref(), { cards: null, done: null, reveal: null, reactions: null, comments: null, metoo: null, dotvotes: null, adminMail: null, timer: null, 'meta/phase': 'lobby' });
+    update(gref(), { cards: null, done: null, reveal: null, reactions: null, comments: null, metoo: null, dotvotes: null, adminMail: null, readCount: null, timer: null, 'meta/phase': 'lobby' });
     toast('Juego reiniciado 🗑️');
   };
   const ra = root.querySelector('#reset-all');
@@ -561,7 +609,7 @@ function bindAdminControls(root = app) {
     if (!confirm('¿Empezar una retro NUEVA desde cero? Se borra TODO (nombre, personas, cartas, votos…) y volverás a la pantalla de preparación. Los enlaces seguirán siendo los mismos.')) return;
     update(gref(), {
       cards: null, done: null, reveal: null, reactions: null, comments: null,
-      metoo: null, dotvotes: null, adminMail: null, timer: null, invites: null, players: null,
+      metoo: null, dotvotes: null, adminMail: null, readCount: null, timer: null, invites: null, players: null,
       'meta/phase': 'setup',
     });
     toast('A preparar la retro nueva 🧨');
@@ -638,6 +686,56 @@ function timeUp() {
 }
 
 // ---------- LA MESA ----------
+// Los asientos se reparten por LONGITUD DE ARCO (no por ángulo): con el reparto por ángulo
+// se apelotonaban en los laterales y los nombres se pisaban. En mesas de 9 o más personas
+// se alternan además dos anillos, así ningún nombre cae encima del de al lado.
+function seatPositions(n, rx = 44) {
+  const ry = 46, STEPS = 720;
+  const pts = [], cum = [0];
+  for (let k = 0; k <= STEPS; k++) {
+    const t = -Math.PI / 2 + (k / STEPS) * 2 * Math.PI;
+    pts.push([Math.cos(t), Math.sin(t)]);
+    if (k) cum.push(cum[k - 1] + Math.hypot((pts[k][0] - pts[k - 1][0]) * rx, (pts[k][1] - pts[k - 1][1]) * ry));
+  }
+  const total = cum[STEPS], out = [];
+  const inner = n >= 18 ? 0.60 : n >= 9 ? 0.72 : 1; // cuanta más gente, más separados los dos anillos
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const target = (i / n) * total;
+    while (k < STEPS && cum[k + 1] < target) k++;
+    const f = i % 2 ? inner : 1; // los impares se sientan un poco más cerca de la mesa
+    out.push([50 + rx * f * pts[k][0], 52 + ry * f * pts[k][1]]);
+  }
+  return out;
+}
+// pinta los asientos; mode 'vote' deja visibles a quienes ya han votado (con su ✅) para saber quién falta
+function paintSeats(el, players, { seg, mode }) {
+  if (!el) return;
+  const done = seg ? doneOf(seg) : {};
+  const wrap = el.closest('.table-wrap');
+  const w = (wrap && wrap.clientWidth) || 780;
+  const crowded = players.length >= 11 || (w < 620 && players.length >= 6);
+  if (wrap) {
+    wrap.classList.toggle('crowded', crowded);
+    wrap.classList.toggle('packed', players.length >= 18); // 18+: fuera la cartita, solo animalito y nombre
+  }
+  // el radio se recorta según lo ancha que sea la mesa, para que ningún asiento se salga por los lados
+  const halfSeat = crowded ? 42 : (w < 620 ? 37 : 45);
+  const pos = seatPositions(players.length, Math.min(44, Math.max(26, 50 - (halfSeat + 4) / w * 100)));
+  const vote = mode === 'vote';
+  el.innerHTML = players.map((p, idx) => {
+    const [cx, cy] = pos[idx];
+    const isDone = !!done[p.pid];
+    const waiting = seg && mode !== 'lobby' && !isDone;
+    return `<div class="seat ${isDone ? (vote ? 'voted' : 'done') : ''} ${p.online ? 'online' : ''} ${waiting ? 'writing' : ''}"
+      style="left:${cx}%;top:${cy}%">
+      <div class="mini-card">${isDone ? (vote ? '✅' : '') : (vote ? '🎯' : '?')}</div>
+      <div class="avatar">${esc(p.animal)}<span class="dot"></span></div>
+      <div class="pname">${esc(p.name)}</div>
+    </div>`;
+  }).join('');
+}
+
 function renderTable({ mode, seg }) {
   app.innerHTML = `
   <div class="screen">
@@ -663,19 +761,7 @@ function renderTable({ mode, seg }) {
 
     // asientos alrededor de la mesa
     const seats = $('#seats'); if (!seats) return;
-    seats.innerHTML = players.map((p, idx) => {
-      const n = players.length;
-      const ang = (idx / n) * 2 * Math.PI - Math.PI / 2;
-      const cx = 50 + 44 * Math.cos(ang), cy = 52 + 46 * Math.sin(ang);
-      const isDone = !!done[p.pid];
-      const writing = seg && mode !== 'lobby' && !isDone;
-      return `<div class="seat ${isDone ? 'done' : ''} ${p.online ? 'online' : ''} ${writing ? 'writing' : ''}"
-        style="left:${cx}%;top:${cy}%">
-        <div class="mini-card">${isDone ? '' : '?'}</div>
-        <div class="avatar">${esc(p.animal)}<span class="dot"></span></div>
-        <div class="pname">${esc(p.name)}</div>
-      </div>`;
-    }).join('');
+    paintSeats(seats, players, { seg, mode });
 
     // montón central
     const pile = $('#pile');
@@ -928,25 +1014,42 @@ function bindExtraNext(segx) {
 }
 
 // ---------- VOTACIÓN FINAL (dot-voting: 3 puntos por persona) ----------
+// A votación van solo las 5 propuestas MÁS COMENTADAS de la ronda 2 (reacciones + comentarios + "yo también"),
+// para que los puntos se concentren en lo que de verdad ha movido al equipo.
+function voteCandidates() {
+  const cards = cardsInRevealOrder('r2');
+  if (cards.length <= TOP_VOTE) return cards;
+  return cards.map((c, idx) => ({ c, idx, s: cardScore(c.cid) }))
+    .sort((a, b) => b.s - a.s || a.idx - b.idx)
+    .slice(0, TOP_VOTE)
+    .map(x => x.c);
+}
+
 function renderDotVote() {
-  const cards = cardsOf('r2');
+  const cards = voteCandidates();
   if (!cards.length) { if (isAdmin()) setPhase('finished'); return; }
+  const total = cardsInRevealOrder('r2').length;
   app.innerHTML = `
   <div class="screen">
     ${topbarHTML()}
     <div class="panel" style="max-width:640px">
       <h2 class="q-title">🎯 Votación final</h2>
-      <p class="q-sub">Reparte tus <b>${DOT_POINTS} puntos</b> entre las propuestas de mejora más importantes para ti (puedes acumularlos en una). Anónimo, como todo.</p>
+      <p class="q-sub">Reparte tus <b>${DOT_POINTS} puntos</b> entre las propuestas que más te importen (puedes acumularlos en una). Anónimo, como todo.</p>
+      ${total > cards.length ? `<p class="q-sub"><b>Se votan las ${cards.length} propuestas más comentadas</b> de las ${total} de la ronda 🔝</p>` : ''}
       <div id="dv-list">
-        ${cards.map(c => `
+        ${cards.map(c => {
+          const s = cardScore(c.cid);
+          return `
         <div class="dv-item" data-cid="${c.cid}">
-          <div class="dv-txt">${fmt(c.propuesta || c.text)}${c.mejora ? `<div class="dv-sub">sobre: ${fmt(c.mejora)}</div>` : ''}</div>
+          <div class="dv-txt">${fmt(c.propuesta || c.text)}${c.mejora ? `<div class="dv-sub">sobre: ${fmt(c.mejora)}</div>` : ''}
+            ${s ? `<div class="dv-sub">💬 ${s} ${s === 1 ? 'interacción' : 'interacciones'} en la ronda</div>` : ''}</div>
           <div class="dv-ctl">
             <button class="icon-btn dv-minus">−</button>
             <span class="dv-n">0</span>
             <button class="icon-btn dv-plus">＋</button>
           </div>
-        </div>`).join('')}
+        </div>`;
+        }).join('')}
       </div>
       <p class="q-sub mt">Te quedan <b id="dv-left" style="font-size:20px">${DOT_POINTS}</b> puntos</p>
       <div class="row center mt"><button class="btn big" id="dv-send" disabled>🎯 Enviar mis puntos</button></div>
@@ -982,11 +1085,18 @@ function renderDotWait() {
   app.innerHTML = `
   <div class="screen">
     ${topbarHTML()}
-    <div class="panel" style="max-width:560px;text-align:center">
+    <div style="text-align:center">
       <h2 class="q-title">🎯 Votación final</h2>
       <p class="q-sub" id="dv-progress"></p>
-      <div id="dv-admin" class="row center mt"></div>
     </div>
+    <div class="table-wrap">
+      <div class="table-oval"></div>
+      <div id="seats"></div>
+      <div class="table-center">
+        <div class="table-msg" id="table-msg"></div>
+      </div>
+    </div>
+    <div id="dv-admin" class="row center"></div>
     ${adminControlsHTML({ withTimer: true })}
   </div>`;
   bindAdminControls();
@@ -994,6 +1104,12 @@ function renderDotWait() {
     const ps = participants();
     const nDone = ps.filter(p => doneOf('dv')[p.pid]).length;
     $('#dv-progress').textContent = `${nDone} de ${ps.length} han repartido sus puntos…`;
+    // la mesa con nombres: ✅ quien ya ha votado, 🎯 quien falta
+    paintSeats($('#seats'), ps, { seg: 'dv', mode: 'vote' });
+    const pend = pendingNames('dv');
+    $('#table-msg').innerHTML = pend.length
+      ? `Faltan por votar:<br>${pend.map(esc).join(' · ')}`
+      : '¡Todo el mundo ha votado! 🎉';
     const da = $('#dv-admin');
     if (isAdmin()) {
       da.innerHTML = allDone('dv')
@@ -1014,12 +1130,15 @@ function renderResults() {
       <p class="subtitle">Las mejoras que el equipo ha votado como prioritarias</p>
     </div>
     ${podiumHTML()}
+    <div id="round-comments"></div>
     <div id="results-actions" class="no-print row center mt"></div>
     <div class="rack mt" id="results-rack"></div>
   </div>`;
   fanfare();
   confettiBurst($('.podium'));
   dynamicUpdate = () => {
+    const rc = $('#round-comments');
+    if (rc && !typingInside(rc)) rc.innerHTML = roundCommentsHTML();
     renderRack($('#results-rack'), [{ seg: 'r2', upTo: Infinity }]);
     const ra = $('#results-actions');
     if (!ra) return;
@@ -1046,7 +1165,7 @@ function startReveal(seg) {
 
 // atril de la ronda de prueba: media del equipo + todas las respuestas seguidas
 function warmSummaryHTML() {
-  const cards = cardsOf('r0');
+  const cards = cardsInRevealOrder('r0'); // barajadas: el orden de llegada delataría quién es quién
   const notas = cards.map(c => +c.nota).filter(n => n > 0);
   const media = notas.length ? notas.reduce((a, b) => a + b, 0) / notas.length : 0;
   const mediaTxt = (Math.round(media * 10) / 10).toString().replace('.', ',');
@@ -1164,16 +1283,17 @@ function renderReveal(seg) {
       else if (!review) btn = `<button class="btn big" id="flip-next">✅ Finalizar ronda y ver todas las cartas</button>`;
       else btn = `<button class="btn big green" id="phase-next">${nextPhaseLabel(seg)}</button>`;
       ra.innerHTML = `<div class="row center mt">${btn}</div>`;
-      // al voltear cada carta se sortea automáticamente quién la lee (misma ruleta para todos)
+      // al voltear cada carta se sortea automáticamente quién la lee (misma ruleta para todos),
+      // pero el sorteo va por turnos: nadie repite hasta que hayan leído todos
       const fn = $('#flip-next'); if (fn) fn.onclick = () => {
         const next = rv.i + 1;
-        const upd = { i: next };
-        const ps = participants();
-        if (ps.length && next < order.length) {
-          const pick = ps[Math.floor(Math.random() * ps.length)];
-          upd.reader = { pid: pick.pid, at: Date.now(), i: next };
+        const upd = { [`reveal/${seg}/i`]: next };
+        const pick = next < order.length ? pickReader((rv.reader || {}).pid) : null;
+        if (pick) {
+          upd[`reveal/${seg}/reader`] = { pid: pick.pid, at: Date.now(), i: next };
+          upd[`readCount/${pick.pid}`] = ((S.readCount || {})[pick.pid] || 0) + 1;
         }
-        update(gref(`reveal/${seg}`), upd);
+        update(gref(), upd);
       };
       const pn = $('#phase-next'); if (pn) pn.onclick = () => setPhase(nextPhaseAfterReveal(seg));
     } else if (!isAdmin()) {
@@ -1185,6 +1305,25 @@ function renderReveal(seg) {
     // estantería: las ya pasadas (la actual vive arriba); en el repaso final, todas
     renderRack($('#rack'), [{ seg, upTo: review ? Infinity : rv.i - 1 }]);
   };
+}
+
+// turno de lectura: lee quien MENOS veces haya leído en toda la retro (empate → sorteo entre ellos).
+// Así cada carta y cada ronda las lee una persona distinta y participan todos.
+function pickReader(prevPid) {
+  const ps = participants();
+  if (!ps.length) return null;
+  const counts = S.readCount || {};
+  const min = Math.min(...ps.map(p => counts[p.pid] || 0));
+  let pool = ps.filter(p => (counts[p.pid] || 0) === min);
+  const noPrev = pool.filter(p => p.pid !== prevPid); // ni siquiera dos seguidas
+  if (noPrev.length) pool = noPrev;
+  return pickOne(pool);
+}
+function readerTurnLabel(pid) {
+  const ps = participants();
+  const counts = S.readCount || {};
+  const pending = ps.filter(p => p.pid !== pid && (counts[p.pid] || 0) < (counts[pid] || 1)).length;
+  return pending ? `Faltan ${pending} por leer` : '¡Ha leído todo el equipo!';
 }
 
 // ruleta: todos ven la misma animación y el mismo resultado (elegido por la admin)
@@ -1216,7 +1355,8 @@ function renderReader(rv, seg) {
   } else if (!spinning) {
     rz.innerHTML = `<div class="reader-big done">
       <span class="reader-face">${esc(p.animal)}</span>
-      <span class="reader-label">📖 ¡La lee <b>${esc(p.name)}</b>!</span>
+      <span class="reader-label">📖 ¡La lee <b>${esc(p.name)}</b>!
+        <small class="reader-turn">${esc(readerTurnLabel(rd.pid))}</small></span>
     </div>`;
   }
 }
@@ -1243,7 +1383,7 @@ const normWord = w => w.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 // analiza las cartas (+ sus comentarios) y agrupa por temas; devuelve los 3 más fuertes
 function analyzeThemes(seg) {
-  const cards = cardsOf(seg);
+  const cards = cardsInRevealOrder(seg);
   if (cards.length < 2) return { clusters: [], cards };
   const textOf = c => {
     const comments = Object.values((S.comments || {})[c.cid] || {}).map(m => m.text).join(' ');
@@ -1323,6 +1463,27 @@ function highlightsHTML(seg) {
       </div>
       <span class="pts">${s} interacc.</span>
     </div>`).join('')}
+  </div>`;
+}
+
+// los comentarios de la ronda, recogidos al FINAL de la votación (para que no se pierda nada de lo hablado)
+function roundCommentsHTML(segs = ['r2', 'r2x']) {
+  const blocks = [];
+  segs.forEach(seg => cardsInRevealOrder(seg).forEach(c => {
+    const cms = Object.values((S.comments || {})[c.cid] || {}).sort((a, b) => (a.t || 0) - (b.t || 0));
+    if (!cms.length) return;
+    blocks.push(`
+      <div class="rc-block">
+        <div class="rc-card">🃏 ${fmt(c.mejora || c.text || '')}</div>
+        ${cms.map(m => `<div class="comment">💬 ${esc(m.text)}</div>`).join('')}
+      </div>`);
+  }));
+  if (!blocks.length) return '';
+  return `
+  <div class="panel mt" style="max-width:640px;text-align:left">
+    <h3 style="color:var(--flesip)">💬 Los comentarios de la ronda</h3>
+    <p class="muted" style="margin-top:4px">Todo lo que comentasteis sobre las cartas, junto y anónimo.</p>
+    ${blocks.join('')}
   </div>`;
 }
 
@@ -1473,14 +1634,17 @@ function renderFinished() {
     ${podiumHTML()}
     <div class="row center mt no-print">
       <a class="btn secondary" href="#/g/${gid}/resumen">📄 Ver resumen completo</a>
-      ${isAdmin() ? `<button class="btn" id="print-pdf">⬇️ Descargar PDF</button>` : ''}
+      <button class="btn" id="print-pdf">⬇️ Descargar PDF</button>
     </div>
+    <div class="row center no-print"><button class="btn ghost" id="pdf-help">¿No se te descarga el PDF?</button></div>
     <div class="rack mt" id="final-rack"></div>
     ${adminControlsHTML({ withTimer: false })}
   </div>`;
   bindAdminControls();
   const pp = $('#print-pdf');
-  if (pp) pp.onclick = () => { location.hash = `#/g/${gid}/resumen`; setTimeout(() => window.print(), 900); };
+  if (pp) pp.onclick = goSummaryAndPrint;
+  const ph = $('#pdf-help');
+  if (ph) ph.onclick = pdfHelp;
   const ma = $('#mail-admin');
   if (ma) ma.onclick = openMailComposer;
   dynamicUpdate = () => {
@@ -1489,6 +1653,44 @@ function renderFinished() {
 }
 
 // ---------- RESUMEN / PDF ----------
+// La descarga fallaba por dos motivos: se lanzaba la impresión antes de que el resumen
+// estuviera pintado (salía en blanco o a medias) y en el móvil no siempre se abre el diálogo.
+// Ahora se espera a que haya contenido de verdad y hay una ayuda a mano si no se abre.
+let wantPrint = false;
+let printing = false;
+function goSummaryAndPrint() {
+  wantPrint = true;
+  location.hash = `#/g/${gid}/resumen`;
+}
+function printSummary() {
+  if (printing) return;
+  printing = true;
+  let tries = 0;
+  const go = () => {
+    const rack = $('#sum-rack');
+    if ((!rack || !rack.children.length) && tries++ < 40) return setTimeout(go, 100); // hasta 4 s esperando el contenido
+    requestAnimationFrame(() => setTimeout(() => {
+      toast('Elige «Guardar como PDF» en el diálogo 🖨️');
+      try { window.print(); } catch (e) { pdfHelp(); }
+      printing = false;
+    }, 300));
+  };
+  go();
+}
+function pdfHelp() {
+  const url = location.origin + location.pathname + `#/g/${gid}/resumen`;
+  const ov = showModal(`
+    <h3 style="color:var(--flesip)">🖨️ ¿No se descarga el PDF?</h3>
+    <p class="muted mt">Pasa en algunos móviles y en los navegadores que van dentro de Teams o Slack. Tres salidas:</p>
+    <ul class="help-list">
+      <li><b>En el ordenador:</b> menú del navegador → <b>Imprimir</b> → destino <b>«Guardar como PDF»</b>.</li>
+      <li><b>En el móvil:</b> botón de compartir → <b>Imprimir</b> → separa los dedos sobre la vista previa → <b>Guardar en Archivos</b>.</li>
+      <li><b>Si estás dentro de Teams o Slack:</b> copia el enlace y ábrelo en Chrome o Safari.</li>
+    </ul>
+    <div class="link-box"><code>${esc(url)}</code><button class="btn small" id="cp-sum">Copiar</button></div>`);
+  ov.querySelector('#cp-sum').onclick = () => navigator.clipboard.writeText(url).then(() => toast('Enlace del resumen copiado 📋'));
+}
+
 function renderSummary() {
   const players = participants();
   const d = new Date(S.meta.createdAt || Date.now());
@@ -1505,13 +1707,18 @@ function renderSummary() {
     </div>
     <div class="row center no-print" style="margin-bottom:14px">
       <a class="btn ghost" href="#/g/${gid}">← Volver al juego</a>
-      <button class="btn" onclick="window.print()">⬇️ Descargar PDF</button>
+      <button class="btn" id="sum-print">⬇️ Descargar PDF</button>
+      <button class="btn ghost" id="sum-help">¿No se descarga?</button>
     </div>
     ${podiumHTML()}
     <div class="rack" id="sum-rack"></div>
   </div>`;
+  $('#sum-print').onclick = () => printSummary();
+  $('#sum-help').onclick = pdfHelp;
   dynamicUpdate = () => {
     renderRack($('#sum-rack'), ALL_SEGS.map(seg => ({ seg, upTo: Infinity })));
+    // si se ha llegado aquí desde el botón "Descargar PDF", se imprime al terminar de pintar
+    if (wantPrint) { wantPrint = false; printSummary(); }
   };
 }
 
