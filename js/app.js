@@ -1,7 +1,7 @@
 // ============================================================
 //  Retrosip — juego de cartas anónimo para retrospectivas
 // ============================================================
-import { firebaseConfig } from './firebase-config.js?v=17';
+import { firebaseConfig } from './firebase-config.js?v=18';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getDatabase, ref, onValue, set, update, push, runTransaction, onDisconnect, get
@@ -47,14 +47,10 @@ const TEAM_SEED = [
   ['Haidee', '¡Gracias por estar siempre ahí!'],
   ['Valladares', '¡Gracias por estar SIEMPRE disponible y ser la cabeza más pensante de todo el proyecto! 😉'],
   ['Cruz', '¡Gracias por tu rapidez y valor! Eres un máquina 😎'],
-  ['Yohangel', '¡Gracias por tu disposición a todo!'],
-  ['Lozada', '¡Gracias por tu humor y alegría!'],
   ['María', '¡Gracias por hacer TANTO! Eres una máquina 🥳'],
-  ['Rubén', '¡Gracias por comunicar más!'],
   ['Germán', '¡Gracias por tus ganas de crecer y aportar más!'],
   ['Brandom', '¡Gracias por siempre estar disponible para más!'],
   ['Jhonaider', '¡Gracias por conectarte a las reuniones! 😂❤️'],
-  ['Bianca', '¡Gracias por tu creatividad!'],
   ['Antonio', '¡Gracias por tu disposición!'],
   ['Jhon', '¡Gracias por tu apoyo!'],
   ['Mariale', '¡Gracias por tus aporte divertido!'],
